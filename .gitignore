@@ -1,0 +1,12 @@
+/games/
+/bios/
+/.local/
+/build/
+__pycache__/
+*.pyc
+*.bin
+*.cue
+*.iso
+*.chd
+*.exe
+*.rom
