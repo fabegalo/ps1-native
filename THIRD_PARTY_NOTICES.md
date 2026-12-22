@@ -20,6 +20,12 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
+## Launcher
+
+The launcher links [Dear ImGui](https://github.com/ocornut/imgui) 1.92.5 (MIT, Copyright (c) 2014-2025 Omar Cornut) and loads two unmodified [Noto Sans CJK JP](https://github.com/notofonts/noto-cjk) fonts (SIL Open Font License 1.1, Copyright 2014-2021 Adobe). The build fetches both at the versions in `deps.lock.json`; their licences must accompany binary packages.
+
+`src/launcher/theme.*` and `src/launcher/icons.cpp` are adapted from the x360-native launcher (BSD 3-Clause, Copyright (c) 2026, x360-native).
+
 ## SDL
 
 The windowed session links [SDL 3](https://github.com/libsdl-org/SDL) statically under the Zlib licence. The exact source is pinned in `deps.lock.json` and its `LICENSE.txt` must accompany binary packages.

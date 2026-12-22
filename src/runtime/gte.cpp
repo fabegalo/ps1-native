@@ -85,6 +85,7 @@ struct Unit {
   }
 
   void perspective(Vec v, bool last) {
+    const u32 earlier = flag; flag = 0;
     Vec64 p = multiply(matrix(0), v, control(5));
     macIr(1, p.x, lm); macIr(2, p.y, lm); mac(3, p.z);
     s32 z = (s32)(p.z >> 12);
@@ -96,6 +97,12 @@ struct Unit {
     s32 x = screen(check(0, q * low(g.d[9]) + (s32)g.c[24]), 14);
     s32 y = screen(check(0, q * low(g.d[10]) + (s32)g.c[25]), 13);
     g.d[12] = g.d[13]; g.d[13] = g.d[14]; g.d[14] = (u16)x | (u32)y << 16;
+    if (g.precise && sf && z > 0 && z <= 0xffff && !(flag & (1u << 13 | 1u << 14 | 1u << 17 | 1u << 23 | 1u << 24))) {
+      // The same projection without rounding, which also drops a part of the position before dividing.
+      double scale = double((u16)g.c[26]) / double(p.z), fx = (s32)g.c[24] / 65536.0 + double(p.x) * scale, fy = (s32)g.c[25] / 65536.0 + double(p.y) * scale;
+      g.precise->add(g.d[14], std::clamp(float(fx), float(x) - 1, float(x) + 2), std::clamp(float(fy), float(y) - 1, float(y) + 2), float(double(p.z) / 4096), !(g.c[5] | g.c[6] | g.c[7]) && !((v.x | v.y | v.z) & 7));
+    }
+    flag |= earlier;
     if (last) setIr(0, (s32)(mac(0, q * low(g.c[27]) + (s32)g.c[28]) >> 12), true);
   }
   // Blend a scaled base towards the far colour by IR0.

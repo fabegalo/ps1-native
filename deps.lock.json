@@ -12,5 +12,17 @@
     "license": "Zlib",
     "url": "https://codeload.github.com/libsdl-org/SDL/tar.gz/4efb4a0d95e8187a77f2574d197e6843e483c5bf",
     "sha256": "712c9ca459f1becf42fd141c5544f0ddb88050187430716049ea0c5d2cfb375e"
+  },
+  "imgui": {
+    "version": "1.92.5",
+    "commit": "6d910d5487d11ca567b61c7824b0c78c569d62f0",
+    "license": "MIT",
+    "url": "https://github.com/ocornut/imgui.git"
+  },
+  "fonts": {
+    "license": "OFL-1.1",
+    "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/Japanese/",
+    "NotoSansCJKjp-Regular.otf": "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5",
+    "NotoSansCJKjp-Medium.otf": "dd523e580e3413c480b2d701bf64e534c20f8419e3cfb6a44c2bdcd8d2a6c052"
   }
 }

@@ -1,5 +1,7 @@
 // Windowed session: original picture, sound and controls through SDL3.
+// --gpu enhanced draws the picture on the graphics card at --scale times the original resolution; F8 compares it with the original.
 // F11 fullscreen, F10 opens the lid or closes it with the disc inside, F9 changes to the next disc of the game, Esc leaves. Keyboard: arrows, Z cross, X circle, A square, S triangle, Q/W L1/R1, 1/2 L2/R2, Enter start, Backspace select.
+#include "enhanced.h"
 #include "session.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -34,16 +36,29 @@ u16 buttons(SDL_Gamepad* pad) {
 // Counts the times the sound device asked for more than was queued, which is heard as a click.
 struct Gaps { std::atomic<bool> playing{false}; std::atomic<u32> count{0}; };
 void SDLCALL onNeed(void* data, SDL_AudioStream*, int missing, int) { auto& g = *(Gaps*)data; if (missing > 0 && g.playing) g.count++; }
+// Every --every frames, writes both pictures of the same moment and prints how far apart they are.
+void compare(Machine& m, Enhanced& e, const std::string& path) {
+  Frame a, b, big; m.gpu.scanout(a); const auto d = m.gpu.display(); if (!a.width || !a.height || !e.capture(b, d, a.width, a.height, false) || !e.capture(big, d, 1440, 1080, false)) return;
+  double sum = 0; u32 far = 0; for (size_t i = 0; i < a.pixels.size(); i++) { int d = 0; for (int s = 0; s < 24; s += 8) d += std::abs(int(a.pixels[i] >> s & 255) - int(b.pixels[i] >> s & 255)); sum += d / 3.0; far += d > 96; }
+  printf("frame %u: %ux%u mean difference %.2f, far pixels %.2f%%\n", m.frame, a.width, a.height, sum / double(a.pixels.size()), 100.0 * far / double(a.pixels.size()));
+  std::string at = path + std::to_string(m.frame); writeImage(at + "-original.ppm", a); writeImage(at + "-enhanced.ppm", b); writeImage(at + "-large.ppm", big);
+}
 int fail(const std::string& text) { fprintf(stderr, "%s\n", text.c_str()); SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ps1-native", text.c_str(), nullptr); SDL_Quit(); return 1; }
 }  // namespace
 
 int main(int argc, char** argv) {
-  Options o; std::string error; Content content; auto machine = std::make_unique<Machine>(); Machine& m = *machine;
+  Options o; std::string error; Content content; Script script; auto machine = std::make_unique<Machine>(); Machine& m = *machine;
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) return fail(SDL_GetError());
-  if (!parse(argc, argv, o, error) || !content.attach(m, o, error)) return fail(error);
+  if (!parse(argc, argv, o, error) || !script.parse(o.get("press"), error) || !content.attach(m, o, error)) return fail(error);
+  const bool paced = o.get("pace") != "off"; const u32 every = (u32)std::stoul(o.get("every", "0"));
   u32 limit = (u32)std::stoul(o.get("frames", "0")); std::string report = o.get("report");
-  SDL_Window* window = SDL_CreateWindow("ps1-native", 960, 720, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY); if (!window) return fail(SDL_GetError());
-  SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr); if (!renderer) return fail(SDL_GetError());
+  SDL_Window* window = SDL_CreateWindow("ps1-native", 960, 720, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (o.get("fullscreen") == "on" ? SDL_WINDOW_FULLSCREEN : 0) | (o.get("window") == "hidden" ? SDL_WINDOW_HIDDEN : 0)); if (!window) return fail(SDL_GetError());
+  std::unique_ptr<Enhanced> enhanced; bool original = false; SDL_Renderer* renderer = nullptr;
+  if (o.get("gpu") == "enhanced" && !(enhanced = Enhanced::create(m.gpu, window, (u32)std::stoul(o.get("scale", "4")), o.get("driver"), error))) {
+    fprintf(stderr, "%s\n", error.c_str()); SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "ps1-native", ("The Enhanced picture is not available on this computer. Starting with the original picture.\n\n" + error).c_str(), window); error.clear();
+  }
+  if (enhanced && o.get("vertices") != "original") m.gte.precise = &enhanced->exact;
+  if (!enhanced && !(renderer = SDL_CreateRenderer(window, nullptr))) return fail(SDL_GetError());
   SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100}; SDL_AudioStream* sound = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
   SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);   // a late frame is heard, so busy programs must not delay it
   auto title = [&] { if (content.discCount > 1) SDL_SetWindowTitle(window, ("ps1-native - disc " + std::to_string(content.tray + 1) + " of " + std::to_string(content.discCount)).c_str()); }; title();
@@ -56,12 +71,13 @@ int main(int argc, char** argv) {
       if (e.type == SDL_EVENT_QUIT) open = false;
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) open = false;
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F11 && !e.key.repeat) SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
+      if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F8 && !e.key.repeat) original = !original;
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F10 && !e.key.repeat) content.lid(m, m.cdrom.disc == nullptr);
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F9 && !e.key.repeat && content.discCount > 1) { content.change(m, (content.tray + 1) % content.discCount); title(); }
       if (e.type == SDL_EVENT_GAMEPAD_ADDED && !pad) pad = SDL_OpenGamepad(e.gdevice.which);
       if (e.type == SDL_EVENT_GAMEPAD_REMOVED && pad && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = nullptr; }
     }
-    u64 begin = SDL_GetPerformanceCounter(); m.serial.buttons[0] = buttons(pad);
+    u64 begin = SDL_GetPerformanceCounter(); script.drive(m, content); if (paced) m.serial.buttons[0] &= buttons(pad);
     if (auto stop = m.runFrame(); stop != Machine::Stop::Frame) {
       char at[96]; snprintf(at, sizeof at, " at %08x, frame %u", m.pc, m.frame);
       error = (stop == Machine::Stop::Missing ? "Native code not prepared" : "Unsupported hardware use: " + m.unsupported) + at; code = stop == Machine::Stop::Missing ? 3 : 4;
@@ -78,22 +94,29 @@ int main(int argc, char** argv) {
       if (queued < 44100) SDL_PutAudioStreamData(sound, m.audio.data(), int(m.audio.size() * 2));
       lowest = std::min(lowest, queued);
     }
-    content.frame(m); m.audio.clear(); m.gpu.scanout(f);
-    if (f.width && f.height) {
+    content.frame(m); m.audio.clear();
+    if (!enhanced) m.gpu.scanout(f);
+    if (renderer && f.width && f.height) {
       if (tw != f.width || th != f.height) { if (texture) SDL_DestroyTexture(texture); texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, int(tw = f.width), int(th = f.height)); }
       if (texture) SDL_UpdateTexture(texture, nullptr, f.pixels.data(), int(f.width * 4));
     }
+    if (enhanced && every && m.frame % every == 0) compare(m, *enhanced, o.get("images", "frame-"));
+    if (enhanced) { enhanced->present(original); enhanced->exact.frame++; }
     work.push_back(double(SDL_GetPerformanceCounter() - begin) * 1000 / double(hz));
-    int w, h; SDL_GetRenderOutputSize(renderer, &w, &h); float s = std::min(float(w) / 4, float(h) / 3); SDL_FRect r{(float(w) - s * 4) / 2, (float(h) - s * 3) / 2, s * 4, s * 3};
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255); SDL_RenderClear(renderer); if (texture) SDL_RenderTexture(renderer, texture, nullptr, &r); SDL_RenderPresent(renderer);
+    if (renderer) { int w, h; SDL_GetRenderOutputSize(renderer, &w, &h); float s = std::min(float(w) / 4, float(h) / 3); SDL_FRect r{(float(w) - s * 4) / 2, (float(h) - s * 3) / 2, s * 4, s * 3};
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255); SDL_RenderClear(renderer); if (texture) SDL_RenderTexture(renderer, texture, nullptr, &r); SDL_RenderPresent(renderer); }
+    if (!paced) continue;
     next += u64(double(hz) / (m.gpu.pal ? 49.76 : 59.82)); u64 now = SDL_GetPerformanceCounter();
     if (now < next) SDL_DelayPrecise((next - now) * 1000000000 / hz); else if (now - next > hz / 10) next = now;    // never replay a long stall
     now = SDL_GetPerformanceCounter(); interval.push_back(double(now - last) * 1000 / double(hz)); last = now;
   }
   if (!report.empty()) if (FILE* out = fopen(report.c_str(), "w")) {
     auto line = [&](const char* name, std::vector<double> t) { if (t.size() < 2) return; std::sort(t.begin(), t.end()); double sum = 0; for (double v : t) sum += v; auto q = [&](double p) { return t[size_t(p * double(t.size() - 1))]; }; fprintf(out, "%s ms: mean %.2f median %.2f p99 %.2f max %.2f\n", name, sum / double(t.size()), q(.5), q(.99), q(1)); };
-    fprintf(out, "frames %u\n", m.frame); line("work", work); line("interval", interval); fprintf(out, "sound gaps %zu, at frames:", gapFrames.size()); for (auto& g : gapFrames) fprintf(out, " %u", g.first); fprintf(out, "\nsound reserve ms: average %.0f lowest %.0f\n", level / 176.4, lowest / 176.4); fclose(out);
+    fprintf(out, "frames %u, picture %s\n", m.frame, enhanced ? enhanced->describe().c_str() : "original");
+    if (enhanced && m.frame) fprintf(out, "per frame: primitives %.0f passes %.1f batches %.0f pixels sent %.0f\n", double(enhanced->drawn) / m.frame, double(enhanced->steps) / m.frame, double(enhanced->batches) / m.frame, double(enhanced->uploaded) / m.frame);
+    if (enhanced) { auto& x = enhanced->exact; double all = double(std::max<u64>(1, x.whole + x.partial + x.none)); fprintf(out, "polygons with exact vertices: all %.1f%%, some %.1f%%, none %.1f%%\n", 100 * double(x.whole) / all, 100 * double(x.partial) / all, 100 * double(x.none) / all); } line("work", work); line("interval", interval); fprintf(out, "sound gaps %zu, at frames:", gapFrames.size()); for (auto& g : gapFrames) fprintf(out, " %u", g.first); fprintf(out, "\nsound reserve ms: average %.0f lowest %.0f\n", level / 176.4, lowest / 176.4); fclose(out);
   }
+  m.gte.precise = nullptr; enhanced.reset();
   std::string saving; if (!content.save(saving)) { error = saving; code = 2; }
   // With a snapshot path, the caller prepares the missing code and reports it.
   if (code == 3 && !o.get("snapshot").empty()) { SDL_Quit(); return code; }

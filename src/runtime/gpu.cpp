@@ -34,7 +34,7 @@ void Gpu::gp1(u32 w) {
   switch (w >> 24 & 0x3f) {
   case 0: page = window = maskBits = 0; left = top = right = bottom = offsetX = offsetY = 0; displayOff = true;
           dmaDirection = start = mode = 0; rangeX = 0xc60260; rangeY = 0x3fc10; irq = false; [[fallthrough]];
-  case 1: have = need = 0; polyline = false; in.active = false; break;
+  case 1: have = need = 0; polyline = false; if (in.active) received(); in.active = false; break;
   case 2: irq = false; break;
   case 3: displayOff = w & 1; break;
   case 4: dmaDirection = w & 3; break;
@@ -55,8 +55,9 @@ void Gpu::gp1(u32 w) {
 void Gpu::store(u16 value) {
   u16& p = vram[((in.y + in.cy) & 511) * 1024 + ((in.x + in.cx) & 1023)];
   if (!(maskBits & 2 && p & 0x8000)) p = value | (maskBits & 1) << 15;
-  if (++in.cx == in.w) { in.cx = 0; if (++in.cy == in.h) in.active = false; }
+  if (++in.cx == in.w) { in.cx = 0; if (++in.cy == in.h) { in.active = false; received(); } }
 }
+void Gpu::received() { if (u32 rows = std::min(in.h, in.cy + (in.cx ? 1 : 0)); follower && rows) follower->written(in.x, in.y, in.w, rows, maskBits); }
 
 u32 Gpu::read() {
   if (!out.active) return latch;
@@ -116,6 +117,7 @@ void Gpu::execute() {
 void Gpu::fill() {
   u16 c = pack(fifo[0] & 255, fifo[0] >> 8 & 255, fifo[0] >> 16 & 255);
   u32 x = fifo[1] & 0x3f0, y = fifo[1] >> 16 & 511, w = ((fifo[2] & 1023) + 15) & ~15u, h = fifo[2] >> 16 & 511;
+  if (follower && w && h) follower->fill(x, y, w, h, fifo[0] & 0xffffff);
   for (u32 j = 0; j < h; j++) if (!skipLine(y + j))
     for (u32 i = 0; i < w; i++) vram[((y + j) & 511) * 1024 + ((x + i) & 1023)] = c;
 }
@@ -123,6 +125,8 @@ void Gpu::fill() {
 void Gpu::copy() {
   u32 sx = fifo[1] & 1023, sy = fifo[1] >> 16 & 511, dx = fifo[2] & 1023, dy = fifo[2] >> 16 & 511;
   u32 w = ((fifo[3] & 0xffff) - 1 & 1023) + 1, h = ((fifo[3] >> 16) - 1 & 511) + 1; u16 row[1024];
+  bool smears = dy > sy && dy < sy + h && (dx - sx & 1023) < w | (sx - dx & 1023) < w;   // later rows read what earlier rows wrote
+  if (follower && !smears) follower->copy(sx, sy, dx, dy, w, h, maskBits);
   for (u32 j = 0; j < h; j++) {
     for (u32 i = 0; i < w; i++) row[i] = vram[((sy + j) & 511) * 1024 + ((sx + i) & 1023)];
     for (u32 i = 0; i < w; i++) {
@@ -130,6 +134,7 @@ void Gpu::copy() {
       if (!(maskBits & 2 && p & 0x8000)) p = row[i] | (maskBits & 1) << 15;
     }
   }
+  if (follower && smears) follower->written(dx, dy, w, h, maskBits);
 }
 
 u16 Gpu::blend(u16 back, u16 front, u32 kind) {
@@ -238,27 +243,40 @@ template<bool Tex, bool Raw, bool Semi, bool Shade> void Gpu::triangle(Vertex v0
   else { Edge m = edge(t0, t2); half(t1.y, t2.y, edge(t1, t2), m); half(t1.y, t0.y, edge(t1, t0), m); }
 }
 
-void Gpu::drawTriangle(u32 op, Vertex a, Vertex b, Vertex c) {
+void Gpu::drawTriangle(u32 op, Vertex a, Vertex b, Vertex c, const Precise::Point* const* exact, const float* depth) {
   using Fn = void (Gpu::*)(Vertex, Vertex, Vertex);
   #define ROW(T, R) &Gpu::triangle<T, R, false, false>, &Gpu::triangle<T, R, false, true>, &Gpu::triangle<T, R, true, false>, &Gpu::triangle<T, R, true, true>
   static constexpr Fn table[] = {ROW(false, false), ROW(false, false), ROW(true, false), ROW(true, true)};
   #undef ROW
+  if (follower) {
+    auto [x0, x1] = std::minmax({a.x, b.x, c.x}); auto [y0, y1] = std::minmax({a.y, b.y, c.y});
+    if (x1 - x0 < 1024 && y1 - y0 < 512) {
+      s32 mx = wrap11(x0 + offsetX) - x0, my = wrap11(y0 + offsetY) - y0; Follower::Vertex v[3]; const Vertex* from[] = {&a, &b, &c};
+      for (int i = 0; i < 3; i++) { auto& p = *from[i]; auto& k = op & 16 ? p : a; v[i] = {float(p.x + mx), float(p.y + my), 1, float(k.r), float(k.g), float(k.b), float(p.u), float(p.v)}; if (exact && exact[i]) { v[i].x = exact[i]->x + float(mx); v[i].y = exact[i]->y + float(my); if (depth) v[i].w = depth[i]; } }
+      follower->triangle(drawing(op & 4, op & 1, op & 2, !(op & 16), op & 4 ? !(op & 1) : op & 16), v);
+    }
+  }
   (this->*table[(op & 4 ? 8 : 0) | (op & 1 ? 4 : 0) | (op & 2) | (op >> 4 & 1)])(a, b, c);
 }
 
 void Gpu::polygon() {
-  u32 op = fifo[0] >> 24, n = op & 8 ? 4 : 3, i = 0, color = fifo[0]; Vertex v[4];
+  u32 op = fifo[0] >> 24, n = op & 8 ? 4 : 3, i = 0, color = fifo[0], at[4]; Vertex v[4]; const Precise::Point* exact[4]; bool known = false, straight = false; float depth[4];
   for (u32 k = 0; k < n; k++) {
     if (!k || op & 16) color = fifo[i++];
-    u32 p = fifo[i++]; v[k] = {wrap11((s32)p), wrap11((s32)(p >> 16)), s32(color & 255), s32(color >> 8 & 255), s32(color >> 16 & 255), 0, 0};
+    u32 p = at[k] = fifo[i++]; v[k] = {wrap11((s32)p), wrap11((s32)(p >> 16)), s32(color & 255), s32(color >> 8 & 255), s32(color >> 16 & 255), 0, 0};
     if (op & 4) {
       u32 t = fifo[i++]; v[k].u = t & 255; v[k].v = t >> 8 & 255;
       if (k == 0) clut = t >> 16;
       if (k == 1) page = (page & ~0x9ffu) | (t >> 16 & 0x9ff);
     }
   }
-  drawTriangle(op, v[0], v[1], v[2]);
-  if (n == 4) drawTriangle(op, v[1], v[2], v[3]);
+  if (follower && precise) {
+    // A game may cut a shape and calculate new corners itself. Those it kept stay where the neighbouring shapes have them.
+    u32 found = precise->find(at, n, exact); bool upright = n == 4 && v[0].y == v[1].y && v[2].y == v[3].y && v[0].x == v[2].x && v[1].x == v[3].x;
+    known = found == n || (found && !upright); straight = found == n && Precise::depths(exact, n, depth);   // an upright rectangle is flat art that met the position by chance
+  }
+  drawTriangle(op, v[0], v[1], v[2], known ? exact : nullptr, straight ? depth : nullptr);
+  if (n == 4) drawTriangle(op, v[1], v[2], v[3], known ? exact + 1 : nullptr, straight ? depth + 1 : nullptr);
 }
 
 void Gpu::rectangle() {
@@ -268,6 +286,11 @@ void Gpu::rectangle() {
   s32 x0 = wrap11(wrap11((s32)fifo[1]) + offsetX), y0 = wrap11(wrap11((s32)(fifo[1] >> 16)) + offsetY);
   s32 r = fifo[0] & 255, g = fifo[0] >> 8 & 255, b = fifo[0] >> 16 & 255; u16 flat = pack(r, g, b);
   bool flipX = page & 0x1000, flipY = page & 0x2000; if (flipX) u |= 1;
+  if (follower && w && h) {
+    float l = float(x0), t = float(y0), fw = float(w), fh = float(h), fr = float(r), fg = float(g), fb = float(b);
+    float u0 = float(u) + (flipX ? 1 : 0), u1 = u0 + (flipX ? -fw : fw), v0 = float(v) + (flipY ? 1 : 0), v1 = v0 + (flipY ? -fh : fh);
+    follower->quad(drawing(tex, raw, semi, true, false), {{l, t, 1, fr, fg, fb, u0, v0}, {l + fw, t, 1, fr, fg, fb, u1, v0}, {l, t + fh, 1, fr, fg, fb, u0, v1}, {l + fw, t + fh, 1, fr, fg, fb, u1, v1}});
+  }
   for (s32 y = std::max(y0, top); y < std::min<s32>(y0 + (s32)h, bottom + 1); y++) {
     if (skipLine(y)) continue;
     u32 tv = flipY ? v - (y - y0) : v + (y - y0);
@@ -285,6 +308,13 @@ void Gpu::line(Vertex a, Vertex b, bool shaded, bool semi) {
   if (a.x > b.x || (a.x == b.x && a.y != b.y)) std::swap(a, b);
   s32 dx = b.x - a.x, dy = b.y - a.y, steps = std::max(std::abs(dx), std::abs(dy));
   if (std::abs(dx) >= 1024 || std::abs(dy) >= 512) return;
+  if (follower) {
+    // One pixel wide across the longer direction, from the start of the first pixel to the end of the last.
+    float x0 = float(wrap11(a.x + offsetX)), y0 = float(wrap11(a.y + offsetY)), x1 = x0 + float(dx), y1 = y0 + float(dy), n = float(steps ? steps : 1); const Vertex& e = shaded ? b : a;
+    auto at = [&](float x, float y, const Vertex& c) { return Follower::Vertex{x, y, 1, float(c.r), float(c.g), float(c.b), 0, 0}; };
+    if (std::abs(dx) >= std::abs(dy)) { float s = float(dy) / n / 2; follower->quad(drawing(false, false, semi, !shaded, true), {at(x0, y0 - s, a), at(x1 + 1, y1 + s, e), at(x0, y0 - s + 1, a), at(x1 + 1, y1 + s + 1, e)}); }
+    else { float s = float(dx) / n / 2, up = dy < 0 ? 1.f : 0.f; follower->quad(drawing(false, false, semi, !shaded, true), {at(x0 - s, y0 + up, a), at(x0 - s + 1, y0 + up, a), at(x1 + s, y1 + 1 - up, e), at(x1 + s + 1, y1 + 1 - up, e)}); }
+  }
   auto step = [&](s32 d) -> s64 { if (!steps) return 0; s64 f = s64(d) * (s64(1) << 32); return f / steps + (f % steps ? (f > 0 ? 1 : -1) : 0); };
   s64 sx = step(dx), sy = step(dy), half = s64(1) << 31;
   s64 x = s64(a.x) * (s64(1) << 32) + half - 1024, y = s64(a.y) * (s64(1) << 32) + half - (sy < 0 ? 1024 : 0);
@@ -298,18 +328,21 @@ void Gpu::line(Vertex a, Vertex b, bool shaded, bool semi) {
   }
 }
 
-void Gpu::scanout(Frame& f) const {
-
+Gpu::Display Gpu::display() const {
   u32 dot = dotClock(), x1 = rangeX & 0xfff, x2 = rangeX >> 12, y1 = rangeY & 0x3ff, y2 = rangeY >> 10;
   bool tall = (mode & 0x24) == 0x24;
   u32 w = x2 > x1 ? ((x2 - x1) / dot + 2) & ~3u : 0, h = (y2 > y1 ? y2 - y1 : 0) * (tall ? 2 : 1);
-  f.width = std::min(w, 720u); f.height = std::min(h, 576u); f.pixels.assign(f.width * f.height, 0xff000000);
-  if (displayOff) return;
-  u32 sx = start & 1023, sy = start >> 10;
+  return {start & 1023, start >> 10, std::min(w, 720u), std::min(h, 576u), displayOff, (mode & 0x10) != 0};
+}
+
+void Gpu::scanout(Frame& f) const {
+  auto [sx, sy, width, height, off, deep] = display();
+  f.width = width; f.height = height; f.pixels.assign(f.width * f.height, 0xff000000);
+  if (off) return;
   for (u32 y = 0; y < f.height; y++) {
     const u16* row = &vram[((sy + y) & 511) * 1024]; u32* o = &f.pixels[y * f.width];
     for (u32 x = 0; x < f.width; x++) {
-      if (mode & 0x10) {
+      if (deep) {
         u32 at = sx * 2 + x * 3; auto byte = [&](u32 n) { return u32(row[n >> 1 & 1023] >> (n & 1) * 8 & 255); };
         o[x] = 0xff000000 | byte(at) << 16 | byte(at + 1) << 8 | byte(at + 2);
       } else {

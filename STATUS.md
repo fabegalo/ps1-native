@@ -2,6 +2,24 @@
 
 The initial Windows host inspection identified Stuart Little 2 (US) and Tetris Plus (US) from original Mode 2 CUE/BIN images. The second disc has 51 audio tracks and a volume descriptor spanning the disc. The inspector bounds file reads to the data track. A PS2 image with BOOT2 was rejected.
 
+## Enhanced picture · 2026-12-22
+
+- Resolution of 2, 4 or 8 times, 24-bit colour, steady shapes and straight textures, chosen in the launcher. Tried on Windows x64 with one NVIDIA card, on Direct3D 12 and Vulkan. The Metal shaders were never compiled.
+- The game is not affected: 147 original frames of Crash Bandicoot, Stuart Little 2 and Driver 2 were identical with and without it, and so were the memory cards. Fidelity itself gave the same 169 frames as the version before.
+- Random rectangles, mirrored textures, fills, copies and transfers, with every blending, mask and texture window setting, agree with the original GPU over all of video memory at 1, 2, 3, 4 and 8 times. Slanted shapes, shading and lines were compared by eye in the games only.
+- Exact positions were found for all corners of 99.8 % of the polygons in Crash Bandicoot, 92 % in Stuart Little 2 and 92 % in Driver 2.
+- N. Sanity Beach in a window at 4 times: 5,400 frames at the console's pace, 2.7 ms of work a frame, no sound gaps. Without pacing, a frame took 3.0 ms in Fidelity, 3.0 at 4 times and 3.1 at 8 times.
+- Without a usable graphics card the session warns and starts in Fidelity.
+- Not done: widescreen, and texture filtering.
+
+## Launcher · 2026-12-22
+
+- `build/ps1-launcher` lists firmware, games with all their discs and memory card saves, prepares with real progress, and starts the console with or without a disc, or in the original menu with the lid open. Tried on Windows x64 only.
+- Its own buttons were pressed by script. Firmware 4.1 A was prepared from nothing after a cancelled attempt, Crash Bandicoot was prepared on it and played for 900 frames, and Tetris Plus opened in the original menu from a folder outside the project. In a real window with the sound muted, Tetris Plus and then the console ran 480 frames each. The console run had no sound gaps.
+- A preparation started by the launcher hung on Windows because its child processes shared the pipe it was waiting on. They now get an empty input.
+- The check run now presses Start and Circle after 3,000 frames and ends at 5,400. All four games reach a title or menu screen without code missing.
+- Tetris Plus writes a wrong mark in its save header, the addresses of the letters "S" and "C" instead of the letters. This is in the game's own code.
+
 ## Catalog · 2026-12-22
 
 The four games in the catalog start from the original 3.0 A menu, with the disc inserted there, and run from native code only.

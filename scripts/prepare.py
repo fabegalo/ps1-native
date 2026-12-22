@@ -1,5 +1,5 @@
 """Prepare original console code as a native module: find all of it in the firmware and on the discs, compile it, then run cold to check."""
-import argparse, concurrent.futures as cf, hashlib, json, os, pathlib, shutil, subprocess, sys, time
+import argparse, collections, concurrent.futures as cf, hashlib, json, math, os, pathlib, re, shutil, subprocess, sys, threading, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from discover import discover
 from programs import RAM, embedded, programs
@@ -14,15 +14,44 @@ CHUNK = 1000
 ROM = 0x1fc00000
 FORMAT = 2                              # blocks at physical addresses
 WORKERS = max(1, min(10, (os.cpu_count() or 2) - 4))
+children = set()                        # running compilers and checks, ended together when a preparation is cancelled
+tell = lambda stage, done=0, total=0: None      # progress, for the launcher
 KERNEL = 0x10000                        # RAM kept by the firmware; what games change there is much the same in all of them
 
 
+def run(arguments, check=False, **options):
+    process = subprocess.Popen([str(a) for a in arguments], stdin=subprocess.DEVNULL, **options); children.add(process)
+    try: out, errors = process.communicate(timeout=600)
+    except subprocess.TimeoutExpired: process.kill(); raise
+    finally: children.discard(process)
+    if check and process.returncode: raise subprocess.CalledProcessError(process.returncode, process.args)
+    return subprocess.CompletedProcess(process.args, process.returncode, out, errors)
+
+
+def cancel_with_input():
+    """Leave, with everything started here, when standard input closes."""
+    # Programs started here get an empty input instead of this one: on Windows they would hang on it while the read below waits.
+    given = os.dup(0); empty = os.open(os.devnull, os.O_RDONLY); os.dup2(empty, 0); os.close(empty)
+
+    def wait():
+        while os.read(given, 1): pass
+        for process in list(children): process.kill()
+        os._exit(5)
+    threading.Thread(target=wait, daemon=True).start()
+
+
+def built_with():
+    """The compiler that built the console programs."""
+    cache = ROOT/'build/CMakeCache.txt'; found = cache.exists() and re.search(r'^CMAKE_CXX_COMPILER:\w+=(.+)$', cache.read_text(errors='replace'), re.M)
+    return found and found[1].strip()
+
+
 def compiler():
-    """An explicit PS1_NATIVE_CLANG wins; otherwise the pinned LLVM from this checkout or PATH."""
+    """An explicit PS1_NATIVE_CLANG wins; otherwise the pinned LLVM from this checkout, the console's own build or PATH."""
     exe = 'clang++' + ('.exe' if sys.platform == 'win32' else '')
     lock = json.loads((ROOT/'deps.lock.json').read_text())['llvm']['version']
     if chosen := os.environ.get('PS1_NATIVE_CLANG'): return pathlib.Path(chosen)
-    for c in (ROOT/f'.local/toolchains/llvm-{lock}/bin'/exe, shutil.which('clang++')):
+    for c in (ROOT/f'.local/toolchains/llvm-{lock}/bin'/exe, built_with(), shutil.which('clang++')):
         if c and pathlib.Path(c).is_file():
             found = subprocess.run([str(c), '--version'], capture_output=True, text=True, check=True).stdout
             if f'version {lock}' in found: return pathlib.Path(c)
@@ -35,8 +64,7 @@ class Prepared:
         self.dir, self.clang = directory, clang
         self.groups, self.known = [], set(base.known) if base else set()     # blocks of the base module are not repeated
         directory.mkdir(parents=True, exist_ok=True)
-        inputs = [RUNTIME/'guest.h', ROOT/'scripts/r3000.py']
-        self.key = hashlib.sha256(b''.join(p.read_bytes() for p in inputs) + ' '.join(FLAGS).encode()).hexdigest()
+        self.key = module_key()
         self.module = directory/f'module{SUFFIX}'
         saved = json.loads((directory/'blocks.json').read_text()) if (directory/'blocks.json').exists() else {}
         self.scan = saved.get('scan')
@@ -45,7 +73,7 @@ class Prepared:
             self.known |= {b for g in self.groups for b in g}
             if saved['key'] != self.key or not self.module.exists(): self.build(range(len(self.groups)))
 
-    def run(self, *args): subprocess.run([str(a) for a in (self.clang, *args)], check=True)
+    def run(self, *args): run((self.clang, *args), check=True)
 
     def add(self, blocks):
         fresh = sorted(set(blocks) - self.known)
@@ -65,7 +93,9 @@ class Prepared:
             source.append(f'extern const Block g{g}[];const Block g{g}[]={{{",".join(table)}}};\n')
             path = self.dir/f'g{g}.cpp'; path.write_text(''.join(source))
             self.run(*FLAGS, '-I', RUNTIME, '-c', path, '-o', path.with_suffix('.o')); path.unlink()
-        with cf.ThreadPoolExecutor(WORKERS) as pool: list(pool.map(compile_, which))
+        with cf.ThreadPoolExecutor(WORKERS) as pool:
+            tell('translate', 0, len(which))
+            for n, _ in enumerate(cf.as_completed([pool.submit(compile_, g) for g in which]), 1): _.result(); tell('translate', n, len(which))
         n = len(self.groups); names = range(n); table = self.dir/'table.cpp'
         export = '__declspec(dllexport)' if sys.platform == 'win32' else '__attribute__((visibility("default")))'
         table.write_text('#include "guest.h"\n' + ''.join(f'extern const Block g{i}[];' for i in names) +
@@ -76,6 +106,14 @@ class Prepared:
         self.save()
 
     def save(self): (self.dir/'blocks.json').write_text(json.dumps(dict(format=FORMAT, key=self.key, scan=self.scan, groups=self.groups), separators=(',', ':')))
+
+
+def module_key():
+    """Changes when prepared modules have to be compiled again."""
+    return hashlib.sha256(b''.join(p.read_bytes() for p in (RUNTIME/'guest.h', ROOT/'scripts/r3000.py')) + ' '.join(FLAGS).encode()).hexdigest()
+
+
+def ready_key(): return scan_key() + module_key()
 
 
 def scan_key():
@@ -97,7 +135,7 @@ def scan(store, found):
 
 def ready(directory):
     """Whether a finished preparation is still current."""
-    return (directory/'ready').exists() and (directory/'ready').read_text() == scan_key() and (directory/f'module{SUFFIX}').exists()
+    return (directory/'ready').exists() and (directory/'ready').read_text() == ready_key() and (directory/f'module{SUFFIX}').exists()
 
 
 def grow(store, rom, report, snapshot, firmware_store=None):
@@ -112,9 +150,26 @@ def grow(store, rom, report, snapshot, firmware_store=None):
     store.add(discover(image, [pc], store.known) | {block})
 
 
+def firmware_id(firmware): return hashlib.sha256(firmware.read_bytes()).hexdigest()[:16]
+
+
+def disc_id(disc):
+    with open(tracks(disc_set(disc)[0])[0][4], 'rb') as f: return hashlib.sha256(f.read(1 << 24)).hexdigest()[:16]
+
+
 def disc_directory(firmware_directory, disc):
     """A game is prepared per firmware, because the firmware decides what is loaded around it. Its discs share one module, named after the first."""
-    with open(tracks(disc_set(disc)[0])[0][4], 'rb') as f: return firmware_directory/('disc-' + hashlib.sha256(f.read(1 << 24)).hexdigest()[:16])
+    return firmware_directory/('disc-' + disc_id(disc))
+
+
+def keep_picture(directory):
+    """Keep the most colourful picture of the check run, to show the game in the launcher."""
+    def variety(path):
+        body = path.read_bytes().split(b' 255\n', 1)[1]; colours = collections.Counter((r >> 4, g >> 4, b >> 4) for r, g, b in zip(body[::21], body[1::21], body[2::21]))
+        total = colours.total(); return -sum(n/total*math.log2(n/total) for n in colours.values())
+    shots = {p: variety(p) for p in directory.glob('shot-*.ppm')}
+    if shots: os.replace(max(shots, key=shots.get), directory/'picture.ppm')
+    for p in directory.glob('shot-*.ppm'): p.unlink()
 
 
 def insert(directory, disc):
@@ -137,15 +192,15 @@ def prepare(firmware, console, out, arguments, rounds, budget, clang, disc=None)
     if len(rom) != 0x80000: raise SystemExit('Expected a 512 KiB PlayStation firmware image')
     began = time.time(); firmware_store = store = Prepared(out, clang); snapshot = out/'missing.ram'
     if store.scan != scan_key():
-        store.add(discover(Image(ROM, rom), [ROM, ROM+0x180], store.known)); scan(store, embedded('firmware', rom))
+        tell('find'); store.add(discover(Image(ROM, rom), [ROM, ROM+0x180], store.known)); scan(store, embedded('firmware', rom))
     if disc:
         out = disc_directory(out, disc); store = Prepared(out, clang, firmware_store); arguments = [*insert(out, disc), *arguments]; snapshot = out/'missing.ram'
-        if store.scan != scan_key(): scan(store, (p for cue in disc_set(disc) for p in programs(cue)))
+        if store.scan != scan_key(): tell('find'); scan(store, (p for cue in disc_set(disc) for p in programs(cue)))
     for turn in range(rounds):
-        result = subprocess.run([str(console), '--bios', str(firmware), *modules(firmware_store.dir, disc and out), '--snapshot', str(snapshot), *arguments], capture_output=True, text=True, timeout=110)
+        tell('check'); result = run([console, '--bios', firmware, *modules(firmware_store.dir, disc and out), '--snapshot', snapshot, '--every', 150, '--images', out/'shot-', *arguments], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         print(f'{time.time()-began:6.1f}s {result.stdout.strip()} {result.stderr.strip()}', flush=True)
         if result.returncode != 3:
-            if not result.returncode: (out/'ready').write_text(scan_key())
+            if not result.returncode: keep_picture(out); (out/'ready').write_text(ready_key())
             return result.returncode
         if time.time() - began > budget: print('time budget reached; run again to continue'); return 3
         if error := grow(store, rom, result.stdout, snapshot, firmware_store): print(error); return 4
@@ -156,7 +211,7 @@ def main():
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument('firmware', type=pathlib.Path); a.add_argument('--console', type=pathlib.Path, default=ROOT/'build'/('ps1-console' + ('.exe' if sys.platform == 'win32' else '')))
     a.add_argument('--disc', type=pathlib.Path, help='CUE sheet'); a.add_argument('--rounds', type=int, default=40); a.add_argument('--budget', type=float, default=85); a.add_argument('arguments', nargs='*', help='console arguments after --')
-    o = a.parse_args(); name = hashlib.sha256(o.firmware.read_bytes()).hexdigest()[:16]
+    o = a.parse_args(); name = firmware_id(o.firmware)
     sys.exit(prepare(o.firmware, o.console, ROOT/'.local/prepared'/name, o.arguments, o.rounds, o.budget, compiler(), o.disc))
 
 

@@ -16,13 +16,19 @@ You need Python 3.10 or later, CMake 3.25, Ninja and LLVM 23.1.7. Put `clang++` 
    cmake --build build
    ```
 
-3. Start the menu:
+3. Open the launcher, `build/ps1-launcher`. It lists the firmware in **bios/** and the games in **games/**, prepares them and starts them, either directly or in the original menu. You can also drop a CUE sheet, a firmware image or a folder on its window. Files stay where they are. It also shows the saves on the memory cards. It speaks Portuguese and English.
+
+The launcher needs Python too. It looks for it on `PATH`, or uses the one in `PS1_NATIVE_PYTHON`.
+
+### Without the launcher
+
+1. Start the menu:
 
    ```
    python scripts/play.py bios/your-firmware.bin
    ```
 
-4. To play a disc, add its CUE sheet:
+2. To play a disc, add its CUE sheet:
 
    ```
    python scripts/play.py bios/your-firmware.bin --disc "games/Disc/Disc.cue"
@@ -34,7 +40,7 @@ You need Python 3.10 or later, CMake 3.25, Ninja and LLVM 23.1.7. Put `clang++` 
 
 The first start translates the firmware to native code, which takes about a minute. Later starts skip this. Add `--prepare` to do this work without opening the window.
 
-Code that a game builds or decompresses in memory is not on the disc in a readable form. A check run at the end of the preparation covers what appears as the game starts. If you still reach code that was not prepared, the session stops, prepares it and tells you to start again.
+Code that a game builds or decompresses in memory is not on the disc in a readable form. A check run at the end of the preparation covers what appears as the game starts, up to its title screen. If you still reach code that was not prepared, the session stops, prepares it and tells you to start again.
 
 | Console | Keyboard |
 | --- | --- |
@@ -46,7 +52,16 @@ Code that a game builds or decompresses in memory is not on the disc in a readab
 | Change to the next disc of the game | F9 |
 | Fullscreen, quit | F11, Esc |
 
+| Compare Enhanced with the original picture | F8 |
+
 Gamepads work too. Memory cards are kept in `.local/cards`.
+
+## Picture
+
+- **Fidelity** is the original picture and the default.
+- **Enhanced** draws the game's own commands again on your graphics card, at 2, 4 or 8 times the original resolution and in 24-bit colour without dots. Shapes no longer tremble and textures no longer bend in perspective. Films and flat art keep their original detail. The game, its speed and its saves are the same in both.
+
+Choose it under **Settings** in the launcher, or append `-- --gpu enhanced --scale 4`. The picture stays 4:3. If the graphics card cannot be used, the game says so and starts with the original picture.
 
 ## Inspect discs
 
