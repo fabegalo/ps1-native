@@ -1,6 +1,6 @@
 # ps1-native
 
-Read the current request, git status and STATUS.md. Communicate with the maintainer in Portuguese. Use main and English Conventional Commits. Check the actual origin and remote main before any authorized push. Never force, tag or publish releases without a request.
+Read the current request, git status and STATUS.md. Communicate with the maintainer in Portuguese. Use main and English Conventional Commits. No assistant co-author/generated-by footers. Check the actual origin and remote main before any authorized push. Never force, tag or publish releases without a request.
 
 Follow the Native Projects architecture used by x360-native. Keep the management launcher, content catalog, offline native preparation, compatibility runtime, Original and Native GPU modes, original system and games, and host session supervisor distinct. Use the PS1's R3000A, GTE, GPU, DMA, CD-ROM, MDEC, SPU, SIO and real device behavior. Preserve one console and memory-card state across the original BIOS menu, disc boot and reset. Keep services such as RetroAchievements optional in the host.
 
