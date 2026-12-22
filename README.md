@@ -6,7 +6,7 @@ You provide your own console firmware and games. Nothing from them is included o
 
 ## Run the original menu
 
-You need Python 3.10 or later, CMake 3.25, Ninja and LLVM 23.1.7. Put `clang++` on `PATH` or set `PS1_NATIVE_CLANG` to it. On Windows you also need the Visual Studio C++ build tools.
+You need Python 3.10 or later, CMake 3.25, Ninja and LLVM 23.1.7. Put `clang++` on `PATH` or set `PS1_NATIVE_CLANG` to it. On Windows, `python scripts/toolchain.py` downloads that LLVM (900 MB) into `.local/toolchains/llvm-23.1.7/bin`, and you also need the Visual Studio C++ build tools.
 
 1. Copy your 512 KiB firmware image into **bios/**.
 2. Build the programs once:

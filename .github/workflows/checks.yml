@@ -16,7 +16,7 @@ jobs:
           python-version: "3.12"
       - run: python -B -m unittest discover -s tests
   runtime:
-    # The host's own clang checks portability; releases use the LLVM pinned in deps.lock.json.
+    # Windows uses the pinned LLVM. Elsewhere the host's own clang checks portability.
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +30,18 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install ninja
+      - if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: .local/toolchains
+          key: llvm-${{ runner.os }}-${{ hashFiles('deps.lock.json', 'scripts/toolchain.py') }}
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python scripts/toolchain.py
+          bin="$(python -c "import json,pathlib;v=json.load(open('deps.lock.json'))['llvm']['version'];print(pathlib.Path('.local/toolchains',f'llvm-{v}','bin').resolve())")"
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "PS1_NATIVE_CLANG=$bin\\clang++.exe" >> "$GITHUB_ENV"
       - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DPS1_SESSION=OFF
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
