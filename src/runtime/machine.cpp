@@ -76,9 +76,9 @@ Machine::Stop Machine::dispatch(const Block*& block) {
   else if (p >= 0x1fc00000 && p < 0x1fc00000 + RomSize) { slot = (RamSize + p - 0x1fc00000) >> 2; bytes = &rom[p - 0x1fc00000]; }
   else return Stop::Missing;
   if (pc & 3) return Stop::Missing;
-  block = table[slot];
-  if (block && block->pc == pc) [[likely]] return Stop::Frame;
-  auto found = index.find(pc); if (found == index.end()) return Stop::Missing;
+  segment = pc & 0xe0000000; block = table[slot];
+  if (block) [[likely]] return Stop::Frame;
+  auto found = index.find(p); if (found == index.end()) return Stop::Missing;
   u32 room = p < RamSize ? RamSize - p : 0x1fc00000 + RomSize - p;
   for (const Block* b : found->second) if (b->count * 4 <= room && !memcmp(bytes, b->words, b->count * 4)) {
     if (p < RamSize) { pages[p >> 8] = 1; pages[(p + b->count * 4 - 1) >> 8] = 1; }
@@ -111,7 +111,7 @@ u32 Machine::romCycles(u32 size) const {
 u32 Machine::run(const Block& b) {
   u64 before = retired; u32 next = b.run(*this);
   // Firmware code in the uncached segment waits for the ROM on every instruction.
-  if (b.pc >= 0xbfc00000) cycles += (retired - before) * (romCycles(4) - CyclesPerInstruction);
+  if (b.pc >= 0x1fc00000 && segment == 0xa0000000) cycles += (retired - before) * (romCycles(4) - CyclesPerInstruction);
   cycles += romWait; romWait = 0; return next;
 }
 

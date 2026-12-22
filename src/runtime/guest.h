@@ -7,6 +7,7 @@ using s8 = int8_t; using s16 = int16_t; using s32 = int32_t; using s64 = int64_t
 
 struct Core;
 using BlockFn = u32 (*)(Core&);
+// A block belongs to a physical address and runs in any of the segments that show it.
 struct Block { u32 pc, count; const u32* words; BlockFn run; };
 
 constexpr u32 CyclesPerInstruction = 2;
@@ -34,9 +35,10 @@ struct Core {
   u8* ram = nullptr;
   u8* codePages = nullptr;              // 256-byte pages holding verified native blocks
   const Services* host = nullptr;
+  u32 segment = 0;                      // top three address bits of the running block
 };
 
-constexpr u32 ModuleAbi = 1;
+constexpr u32 ModuleAbi = 2;
 struct Module { u32 abi, coreSize; const Block* const* groups; const u32* sizes; u32 count; };
 
 template<class T> inline u32 rd(Core& c, u32 a) {

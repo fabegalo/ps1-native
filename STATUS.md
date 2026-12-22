@@ -11,15 +11,17 @@ The four games in the catalog start from the original 3.0 A menu, with the disc 
 | Crash Bandicoot | N. Sanity Beach | Saving |
 | Tetris Plus | Title and its demonstration, Classic mode to game over, first Puzzle stage, Edit and Option modes, saving | VS mode past its level choice |
 | Stuart Little 2 | First training level and its dialogue | Saving, later levels |
-| Driver 2 (v1.1, two discs) | Driving in Chicago, changing discs | Missions, saving, cities on disc 2 |
+| Driver 2 (v1.1, two discs) | Driving in Chicago, first mission on foot, changing discs | Later missions, saving, cities on disc 2 |
 
 - MDEC video and XA-ADPCM sound now work. The opening videos of the three new games show.
 - The sound of the opening video of Driver 2 was compared with a separate decode of the same disc sectors: correlation 0.999 to 1.000 in each of its six seconds, with no drift and no gaps in the queue. The recorded sound of the other two games had no clipping. None of the three has been judged by ear.
 - Saving inside a game: Tetris Plus saved its options with sound set to mono. After a restart it came back in mono, where the default is stereo.
-- Reaching a screen for the first time can still stop a game to prepare its code. Tetris Plus stopped this way in its title demonstration, in Puzzle and in VS mode, and ran on after the next start.
+- All the code of these games is now found on their discs before the first start. It is stored uncompressed, and every program that runs at an unstated address was placed at the address seen in real runs. Of the 9,500 to 15,800 blocks each game ran, the search alone missed 8 to 20: kernel code changed in memory and one routine built in memory, all within the first 2,720 frames. The check run of the preparation adds them.
+- With only that preparation, 12 scripted runs of 6,600 to 16,000 frames finished without stopping, including the first mission of Driver 2, which had never been opened. A game that compresses its code has not been tried.
+- Preparing from nothing took 52 s for the firmware, 34 s for Crash Bandicoot, 52 s for Driver 2, 99 s for Tetris Plus and 106 s for Stuart Little 2.
 - Changing discs: with disc 2 inside, Driver 2 did not load Chicago, which is on disc 1. After changing back it loaded and drove. Las Vegas and Rio stay greyed in its menu with either disc. The point where the story asks for disc 2 has not been reached.
 - Stuart Little 2 reported a missing controller until the controller acknowledge became a pulse of 68 cycles, the length ares uses.
-- Native code and the test control matched in all four games: 1,800 frames of Crash Bandicoot, 3,200 of Tetris Plus and of Stuart Little 2, and 8,800 of Driver 2, into Chicago.
+- Native code and the test control matched in all four games: 4,600 frames of Crash Bandicoot, 5,200 of Tetris Plus, 5,600 of Stuart Little 2 and 8,400 of Driver 2, into Chicago. That is over 6 billion instructions.
 - In the window, over 2,100 frames from power-on, average work per frame was 2.6 to 3.2 ms in the three new games, with no sound gaps. One frame of Stuart Little 2 took 33.9 ms. Driving in Chicago was only timed without a window: 99% of frames took under 5.8 ms, with single frames of 21 to 43 ms.
 
 ## First game · 2026-12-22
@@ -49,7 +51,6 @@ The project now has its own translator and runtime. Original firmware is transla
 - A separate test-only interpreter ran 3.0 A side by side for 1,400 frames, from power-on through the Memory Card and CD Player screens, and 4.1 E for 700 frames. Registers matched after every block, and memory, video memory and sound memory matched at the end, over 629 million instructions. It shares the device code with the runtime, so this validates the translator and not the devices.
 - 36,000 random block cases matched across three seeds, and all five defects planted in the translator were detected.
 - Not done: analog controllers and GPU drawing time. Unsupported hardware use stops with an explicit message. Instructions outside the firmware ROM cost a fixed two cycles, so timing is approximate.
-- Discs carry code outside the boot executable. A sampled scan found it in 13 other files of Tetris Plus and 15 of Stuart Little 2.
 
 ## Backend candidates
 

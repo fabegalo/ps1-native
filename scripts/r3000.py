@@ -70,7 +70,9 @@ def cut(image, pc):
             return words, [p], False
 
 def emit(pc0, words, name):
-    out = [f'static u32 {name}(Core&c){{']
+    """pc0 is a physical address. The segment the block runs in is only known at run time, so every address it produces adds it."""
+    out = [f'static u32 {name}(Core&c){{const u32 g=c.segment;']
+    A = lambda v: f'(0x{v & 0x1fffffff:x}u|g)'
     n, pend, k = len(words), None, 0
     R = lambda i: f'c.r[{i}]' if i else '0u'
     cti = next((i for i, w in enumerate(words) if is_cti(w)), None)
@@ -83,7 +85,7 @@ def emit(pc0, words, name):
         epc, bd = (pc-4, 'true') if inslot else (pc, 'false')
         commit = f'c.r[{pend[0]}]={pend[1]};' if pend else ''
         done = f'retire(c,{i+1});'
-        fault = lambda code, bad='': f'{{{commit}{done}return c.host->' + (f'raiseAddress(c,{code},0x{epc:08x}u,{bd},{bad});}}' if bad else f'raise(c,{code},0x{epc:08x}u,{bd});}}')
+        fault = lambda code, bad='': f'{{{commit}{done}return c.host->' + (f'raiseAddress(c,{code},{A(epc)},{bd},{bad});}}' if bad else f'raise(c,{code},{A(epc)},{bd});}}')
         body, wr, ld = '', None, None
         ea = f'u32 a={R(s)}+0x{im:x}u;'
         if op == 0:
@@ -92,7 +94,7 @@ def emit(pc0, words, name):
                 wr = (d, {0: f'{R(t)}<<{amt}', 2: f'{R(t)}>>{amt}', 3: f'(u32)((s32){R(t)}>>{amt})'}[f & 3])
             elif f in (8,9):
                 body = f'nx={R(s)};'
-                if f == 9: wr = (d, f'0x{pc+8 & 0xffffffff:x}u')
+                if f == 9: wr = (d, A(pc+8))
             elif f in (12,13): body = fault(8 if f == 12 else 9)
             elif f == 16: wr = (d, 'c.hi')
             elif f == 18: wr = (d, 'c.lo')
@@ -111,13 +113,13 @@ def emit(pc0, words, name):
                 wr = (d, {33: f'{a}+{b}', 35: f'{a}-{b}', 36: f'{a}&{b}', 37: f'{a}|{b}', 38: f'{a}^{b}',
                           39: f'~({a}|{b})', 42: f'(s32){a}<(s32){b}', 43: f'{a}<{b}'}[f])
         elif op in (2,3):
-            body = f'nx=0x{(pc+4 & 0xf0000000) | (w & 0x3ffffff) << 2:08x}u;'
-            if op == 3: wr = (31, f'0x{pc+8 & 0xffffffff:x}u')
+            body = f'nx={A((pc+4 & 0xf0000000) | (w & 0x3ffffff) << 2)};'
+            if op == 3: wr = (31, A(pc+8))
         elif op in (1,4,5,6,7):
             cond = {4: f'{R(s)}=={R(t)}', 5: f'{R(s)}!={R(t)}', 6: f'(s32){R(s)}<=0', 7: f'(s32){R(s)}>0',
                  1: f'(s32){R(s)}{">=" if t & 1 else "<"}0'}[op]
-            body = f'nx=({cond})?0x{pc+4+(s16(iu) << 2) & 0xffffffff:08x}u:0x{pc+8 & 0xffffffff:08x}u;'
-            if op == 1 and t & 16: wr = (31, f'0x{pc+8 & 0xffffffff:x}u')
+            body = f'nx=({cond})?{A(pc+4+(s16(iu) << 2))}:{A(pc+8)};'
+            if op == 1 and t & 16: wr = (31, A(pc+8))
         elif op == 8:
             body = f's32 q{i};if(__builtin_add_overflow((s32){R(s)},{s16(iu)},&q{i})){fault(12)}'
             wr = (t, f'(u32)q{i}')
@@ -164,5 +166,5 @@ def emit(pc0, words, name):
         out.append(body)
     if pend: out.append(f'c.loadReg={pend[0]};c.loadValue={pend[1]};')
     if not (is_trap(words[-1])):
-        out.append(f'retire(c,{n});return {"nx" if cti is not None else f"0x{pc0+4*n & 0xffffffff:08x}u"};')
+        out.append(f'retire(c,{n});return {"nx" if cti is not None else A(pc0+4*n)};')
     return '\n'.join(out)+'}\n'

@@ -28,11 +28,13 @@ You need Python 3.10 or later, CMake 3.25, Ninja and LLVM 23.1.7. Put `clang++` 
    python scripts/play.py bios/your-firmware.bin --disc "games/Disc/Disc.cue"
    ```
 
-   The disc is inside at power-on, so the console starts it. To begin in the original menu instead, append `-- --lid open` and press F10 to insert the disc. The first start of a disc also translates its program. The disc needs raw 2352-byte sectors.
+   The disc is inside at power-on, so the console starts it. To begin in the original menu instead, append `-- --lid open` and press F10 to insert the disc. The first start of a game translates all the code found on its discs, which takes one to two minutes. The disc needs raw 2352-byte sectors.
 
    For a game with several discs, start any of them. Images whose names differ only in "(Disc 1)", "(Disc 2)" and so on are found by themselves, in the same folder or in neighbouring ones. When the game asks for another disc, press F9.
 
-The first start translates the firmware to native code, which takes about a minute. Later starts skip this. If you reach a screen whose code was not prepared, the session stops, prepares it and tells you to start again.
+The first start translates the firmware to native code, which takes about a minute. Later starts skip this. Add `--prepare` to do this work without opening the window.
+
+Code that a game builds or decompresses in memory is not on the disc in a readable form. A check run at the end of the preparation covers what appears as the game starts. If you still reach code that was not prepared, the session stops, prepares it and tells you to start again.
 
 | Console | Keyboard |
 | --- | --- |

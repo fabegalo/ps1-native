@@ -2,11 +2,16 @@
 
 ## From firmware to native code
 
-`scripts/discover.py` finds R3000A blocks in a memory image and `scripts/r3000.py` writes each one as a C++ function. `scripts/prepare.py` compiles those functions into one shared library, runs the headless console from power-on, and adds any block that was missing. It repeats until the run completes.
+`scripts/prepare.py` finds the code without running it, compiles it into one shared library, and then runs the headless console from power-on as a check.
 
-The PlayStation decompresses and loads programs into RAM while it runs, so an address alone does not identify code. A block is identified by its address **and** its exact bytes. The runtime compares the bytes with RAM before the first use. Writing to a 256-byte page that holds a verified block discards the check for that page.
+1. `scripts/programs.py` reads every file of the discs and the firmware image, and finds the programs in them. An executable states its address. Other code does not, so its address is worked out from the calls inside it: only the right address makes them land on the starts of functions. Code whose address cannot be told is reported.
+2. `scripts/discover.py` finds the R3000A blocks of each program, including those reached only through pointers and tables.
+3. `scripts/r3000.py` writes each block as a C++ function.
+4. The check run adds what exists only in memory, such as the changes that game libraries make to the firmware's kernel when they start.
 
-The firmware and each disc have separate modules. A disc module holds only the blocks its firmware module lacks.
+The PlayStation decompresses and loads programs into RAM while it runs, so an address alone does not identify code. A block is identified by its physical address **and** its exact bytes, and runs in any of the three segments that show that address. The runtime compares the bytes with RAM before the first use. Writing to a 256-byte page that holds a verified block discards the check for that page.
+
+The firmware and each game have separate modules, and the discs of one game share one. A game module holds only the blocks its firmware module lacks. Changes to the kernel are kept with the firmware, because games make much the same ones.
 
 There is no interpreter in the console or the session. Code that was not prepared stops the run with its address and a RAM snapshot for the next preparation.
 

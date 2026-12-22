@@ -41,7 +41,7 @@ for n in range(count):
     if trap is not None: b = b[:trap+1]
     elif R.random() < .6: b += [ins(True), ins()]
     if r3000.is_trap(b[-1]) and len(b) > 1 and is_cti(b[-2]): b[-1] = 0
-    source.append(emit(0x80010000, b, f'b{n}')+f'static const u32 w{n}[]={{{",".join(map(hex, b))}}};\n'); table.append(f'{{0x80010000u,{len(b)},w{n},b{n}}}')
+    source.append(emit(0x30000, b, f'b{n}')+f'static const u32 w{n}[]={{{",".join(map(hex, b))}}};\n'); table.append(f'{{0x30000u,{len(b)},w{n},b{n}}}')
 source.append(f'extern const Block tests[];const Block tests[]={{{",".join(table)}}};extern const u32 testCount;const u32 testCount={count};')
 (out/'blocks.cpp').write_text(''.join(source)); exe = out/'fuzz.exe'
 runtime = sorted((ROOT/'src/runtime').glob('*.cpp'))
