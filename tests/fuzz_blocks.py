@@ -44,7 +44,7 @@ for n in range(count):
     source.append(emit(0x80010000, b, f'b{n}')+f'static const u32 w{n}[]={{{",".join(map(hex, b))}}};\n'); table.append(f'{{0x80010000u,{len(b)},w{n},b{n}}}')
 source.append(f'extern const Block tests[];const Block tests[]={{{",".join(table)}}};extern const u32 testCount;const u32 testCount={count};')
 (out/'blocks.cpp').write_text(''.join(source)); exe = out/'fuzz.exe'
-runtime = [ROOT/'src/runtime'/f'{n}.cpp' for n in ('machine', 'devices', 'gpu', 'gte', 'spu')]
+runtime = sorted((ROOT/'src/runtime').glob('*.cpp'))
 flags = [f for f in FLAGS if f != '-O2'] + ['-O1'] + (['-DNOMINMAX'] if sys.platform == 'win32' else [])
 subprocess.run([str(x) for x in (compiler(), *flags, '-I', ROOT/'src/runtime', out/'blocks.cpp', ROOT/'tests/native/fuzz.cpp', *runtime, '-o', exe)], check=True)
 result = subprocess.run([str(exe), str(seed)], capture_output=True, text=True, timeout=60)

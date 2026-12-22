@@ -9,13 +9,14 @@ The four games in the catalog start from the original 3.0 A menu, with the disc 
 | Game | Reached with scripted input | Not checked |
 | --- | --- | --- |
 | Crash Bandicoot | N. Sanity Beach | Saving |
-| Tetris Plus | Title, Classic mode to game over, Edit and Option modes, saving | Puzzle and VS modes |
+| Tetris Plus | Title and its demonstration, Classic mode to game over, first Puzzle stage, Edit and Option modes, saving | VS mode past its level choice |
 | Stuart Little 2 | First training level and its dialogue | Saving, later levels |
 | Driver 2 (v1.1, two discs) | Driving in Chicago, changing discs | Missions, saving, cities on disc 2 |
 
 - MDEC video and XA-ADPCM sound now work. The opening videos of the three new games show.
 - The sound of the opening video of Driver 2 was compared with a separate decode of the same disc sectors: correlation 0.999 to 1.000 in each of its six seconds, with no drift and no gaps in the queue. The recorded sound of the other two games had no clipping. None of the three has been judged by ear.
 - Saving inside a game: Tetris Plus saved its options with sound set to mono. After a restart it came back in mono, where the default is stereo.
+- Reaching a screen for the first time can still stop a game to prepare its code. Tetris Plus stopped this way in its title demonstration, in Puzzle and in VS mode, and ran on after the next start.
 - Changing discs: with disc 2 inside, Driver 2 did not load Chicago, which is on disc 1. After changing back it loaded and drove. Las Vegas and Rio stay greyed in its menu with either disc. The point where the story asks for disc 2 has not been reached.
 - Stuart Little 2 reported a missing controller until the controller acknowledge became a pulse of 68 cycles, the length ares uses.
 - Native code and the test control matched in all four games: 1,800 frames of Crash Bandicoot, 3,200 of Tetris Plus and of Stuart Little 2, and 8,800 of Driver 2, into Chicago.
