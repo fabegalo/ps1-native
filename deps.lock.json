@@ -1,0 +1,16 @@
+{
+  "llvm": {
+    "version": "23.1.7",
+    "license": "Apache-2.0 WITH LLVM-exception",
+    "windows-x64": {
+      "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.xz",
+      "sha256": "3e54d03209f260e806a303304766ce1c8451b931f846fbfb94938416c632eac0"
+    }
+  },
+  "sdl3": {
+    "commit": "4efb4a0d95e8187a77f2574d197e6843e483c5bf",
+    "license": "Zlib",
+    "url": "https://codeload.github.com/libsdl-org/SDL/tar.gz/4efb4a0d95e8187a77f2574d197e6843e483c5bf",
+    "sha256": "712c9ca459f1becf42fd141c5544f0ddb88050187430716049ea0c5d2cfb375e"
+  }
+}

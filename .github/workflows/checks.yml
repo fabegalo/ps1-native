@@ -1,10 +1,11 @@
-name: Disc checks
+name: Checks
 on: [push, pull_request]
 permissions:
   contents: read
 jobs:
   inspect:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -14,3 +15,22 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -B -m unittest discover -s tests
+  runtime:
+    # The host's own clang checks portability; releases use the LLVM pinned in deps.lock.json.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PS1_NATIVE_CLANG: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ninja
+      - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DPS1_SESSION=OFF
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+      - run: python tests/fuzz_blocks.py 1 500
