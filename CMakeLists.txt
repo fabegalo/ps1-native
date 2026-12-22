@@ -16,7 +16,7 @@ set(CMAKE_TRY_COMPILE_CONFIGURATION Release)
 option(PS1_SESSION "Build the windowed session (SDL3)" ON)
 
 add_library(ps1-runtime STATIC src/runtime/machine.cpp src/runtime/devices.cpp src/runtime/gpu.cpp
-  src/runtime/gte.cpp src/runtime/spu.cpp src/host/session.cpp)
+  src/runtime/gte.cpp src/runtime/mdec.cpp src/runtime/spu.cpp src/host/session.cpp)
 target_include_directories(ps1-runtime PUBLIC src/runtime src/host)
 target_link_libraries(ps1-runtime PUBLIC ${CMAKE_DL_LIBS})
 target_compile_options(ps1-runtime PUBLIC -Wall -Wextra -Wno-parentheses -ffp-contract=off)

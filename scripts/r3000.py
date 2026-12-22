@@ -69,53 +69,6 @@ def cut(image, pc):
         if w >> 26 == 16 and w >> 21 & 31 == 4 or len(words) >= MAXLEN:
             return words, [p], False
 
-def plausible(image, pc, limit=400):
-    """A pointer target qualifies only if straight-line decode reaches a transfer."""
-    zeros = 0
-    for i in range(limit):
-        w = image.at(pc+4*i)
-        if w is None or not valid(w): return False
-        zeros = zeros+1 if not w else 0
-        if zeros > 4: return False
-        if is_cti(w):
-            slot = image.at(pc+4*i+4)
-            return slot is not None and valid(slot) and not is_cti(slot)
-    return False
-
-def discover(image, roots, known, sweep=True):
-    found, stats, entry = {}, dict(indirect=0, pruned=0), set(roots)
-    work = [(r, True) for r in roots]
-    if sweep:
-        lo, hi, seen, hi_reg = image.base, image.base+4*len(image.words), set(), {}
-        for i, w in enumerate(image.words):
-            pc = lo+4*i; cands = []
-            if lo <= w < hi and not w & 3: cands.append(w)
-            if w >> 26 == 15: hi_reg[w >> 16 & 31] = (i, w << 16 & 0xffffffff)
-            elif w >> 26 in (8,9,13):
-                h = hi_reg.get(w >> 21 & 31)
-                if h and i-h[0] < 12:
-                    v = (h[1] + s16(w & 0xffff) if w >> 26 != 13 else h[1] | w & 0xffff) & 0xffffffff
-                    if lo <= v < hi and not v & 3: cands.append(v)
-            if w >> 16 == 0x27bd and w & 0x8000: cands.append(pc)       # addiu sp,sp,-n
-            if w == 0x03e00008: cands.append(pc+8)
-            for v in cands:
-                if v not in seen:
-                    seen.add(v)
-                    if plausible(image, v): work.append((v, False))
-    while work:
-        pc, sure = work.pop()
-        if pc in found or image.at(pc) is None: continue
-        got = cut(image, pc)
-        if not got: stats['pruned'] += 1; continue
-        words, succ, _ = got
-        # Zero decodes as NOP: a long empty run is unloaded memory, not a path to follow.
-        if pc not in entry and not any(words) and len(words) >= 8: stats['pruned'] += 1; continue
-        found[pc] = tuple(words)
-        if len(words) > 1 and words[-2] >> 26 == 0 and words[-2] & 63 in (8,9) and words[-2] >> 21 & 31 != 31: stats['indirect'] += 1
-        work += [(s, sure) for s in succ]
-    fresh = {(pc, w) for pc, w in found.items() if (pc, w) not in known}
-    return found, fresh, stats
-
 def emit(pc0, words, name):
     out = [f'static u32 {name}(Core&c){{']
     n, pend, k = len(words), None, 0

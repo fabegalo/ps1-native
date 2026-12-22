@@ -5,7 +5,7 @@
 namespace {
 Machine& M(Core& c) { return static_cast<Machine&>(c); }
 const Services Table = {
-  [](Core& c, u32 a, u32 s) { return M(c).readBus(a, s); },
+  [](Core& c, u32 a, u32 s) { if ((a & 0x1ff80000) == 0x1fc00000) M(c).romWait += M(c).romCycles(s); return M(c).readBus(a, s); },
   [](Core& c, u32 a, u32 v, u32 s) { M(c).writeBus(a, v, s); },
   [](Core& c, u32 p) { M(c).invalidate(p); },
   [](Core& c, u32 code, u32 epc, bool slot) { return M(c).raiseException(code, epc, slot); },
@@ -49,11 +49,11 @@ bool Machine::addModule(const Module& m) {
 void Machine::reset() {
   static_cast<Core&>(*this) = Core{}; ram = memory.data(); codePages = pages.data(); host = &Table;
   std::fill(memory.begin(), memory.end(), 0); std::fill(scratch.begin(), scratch.end(), 0); std::fill(pages.begin(), pages.end(), 0); std::fill(table.begin(), table.end(), nullptr);
-  gte = {}; gpu = {}; spu = {}; Disc* disc = cdrom.disc; cdrom = {}; cdrom.disc = disc;
+  gte = {}; gpu = {}; mdec = {}; spu = {}; videoLeft[0] = videoLeft[1] = 0; Disc* disc = cdrom.disc; std::string* trace = cdrom.trace; cdrom = {}; cdrom.disc = disc; cdrom.trace = trace;
   Serial fresh; for (int i = 0; i < 2; i++) { fresh.cards[i] = serial.cards[i]; fresh.connected[i] = serial.connected[i]; } serial = fresh;
   for (auto& t : timers) t = {};
   memset(control, 0, sizeof control); memset(dma, 0, sizeof dma); memset(dmaDone, 0, sizeof dmaDone);
-  istat = imask = cacheControl = dicr = line = samplePhase = 0; dpcr = 0x07654321; synced = nextEvent = linePhase = 0; vblank = odd = spuLine = gpuLine = false;
+  istat = imask = cacheControl = dicr = line = samplePhase = romWait = 0; dpcr = 0x07654321; synced = nextEvent = linePhase = 0; vblank = odd = spuLine = gpuLine = false;
   pc = 0xbfc00000; audio.clear();
 }
 
@@ -91,10 +91,28 @@ Machine::Stop Machine::runFrame() {
   for (u32 current = frame; frame == current;) {
     const Block* b; if (dispatch(b) != Stop::Frame) return Stop::Missing;
     if (tty) { u32 p = pc & 0x1fffffff; if ((p == 0xa0 && r[9] == 0x3c) || (p == 0xb0 && r[9] == 0x3d)) tty->push_back((char)r[4]); }
-    pc = boundary(b->run(*this)); blocks++;
+    pc = boundary(run(*b)); blocks++;
     if (!unsupported.empty()) [[unlikely]] return Stop::Unsupported;
   }
   return Stop::Frame;
+}
+
+// psx-spx "Memory Control": the ROM has an 8-bit bus, so a word takes four accesses.
+u32 Machine::romCycles(u32 size) const {
+  u32 mode = control[4], common = control[8], first = 0, next = 0, least = 0;
+  if (mode & 0x100) { first += (common & 15) - 1; next += (common & 15) - 1; }
+  if (mode & 0x400) { first += common >> 8 & 15; next += common >> 8 & 15; }
+  if (mode & 0x800) least = common >> 12 & 15;
+  if (s32(first) < 6) first++;
+  first = std::max(first + (mode >> 4 & 15) + 2, least + 6); next = std::max(next + (mode >> 4 & 15) + 2, least + 2);
+  return first + next * ((mode & 0x1000 ? (size + 1) / 2 : size) - 1);
+}
+
+u32 Machine::run(const Block& b) {
+  u64 before = retired; u32 next = b.run(*this);
+  // Firmware code in the uncached segment waits for the ROM on every instruction.
+  if (b.pc >= 0xbfc00000) cycles += (retired - before) * (romCycles(4) - CyclesPerInstruction);
+  cycles += romWait; romWait = 0; return next;
 }
 
 u32 Machine::boundary(u32 next) {
@@ -110,11 +128,12 @@ u32 Machine::boundary(u32 next) {
 void Machine::tick(u32 n, u32 ticks) {
   Timer& t = timers[n]; if (t.waiting) return;
   while (ticks) {
-    u32 limit = t.mode & 8 && t.target > t.count ? t.target : 0xffff;
-    u32 toTarget = t.target > t.count ? t.target - t.count : 0x10000, toLimit = limit > t.count ? limit - t.count : 1, step = std::min({ticks, toTarget, toLimit});
-    t.count += step; ticks -= step; bool hit = false;
-    if (t.count == t.target) { t.mode |= 0x800; hit |= bool(t.mode & 0x10); if (t.mode & 8) { if (ticks) { t.count = 0; ticks--; } else t.count = t.target; } }
-    if (t.count >= 0xffff) { t.mode |= 0x1000; hit |= bool(t.mode & 0x20); if (ticks) { t.count = 0; ticks--; } }
+    // The end value lasts one tick, possibly left over from the previous call, before the count restarts.
+    if (t.count >= 0xffff || (t.mode & 8 && t.target && t.count == t.target)) { t.count = 0; ticks--; continue; }
+    u32 step = std::min(ticks, (t.target > t.count ? t.target : 0xffffu) - t.count); bool hit = false;
+    t.count += step; ticks -= step;
+    if (t.count == t.target) { t.mode |= 0x800; hit |= bool(t.mode & 0x10); }
+    if (t.count >= 0xffff) { t.mode |= 0x1000; hit |= bool(t.mode & 0x20); }
     if (hit && (t.mode & 0x40 || !t.fired)) {
       t.fired = true;
       if (t.mode & 0x80) { t.mode ^= 0x400; if (!(t.mode & 0x400)) irq(4 + n); } else irq(4 + n);
@@ -146,7 +165,7 @@ void Machine::sync() {
     }
     cdrom.advance(d); if (cdrom.irqEdge) { cdrom.irqEdge = false; irq(2); }
     serial.advance(d); if (serial.irqEdge) { serial.irqEdge = false; irq(7); }
-    if (cdrom.unsupportedAudio) unsupported = "compressed disc audio (XA-ADPCM)";
+    if (mdec.advance(d)) moveVideo();
     if ((samplePhase += d) == SampleCycles) {
       samplePhase = 0; s32 l, r_; s16 out[2]; cdrom.audio(l, r_); spu.sample(l, r_, out);
       if (audio.size() < 44100 * 2) audio.insert(audio.end(), out, out + 2);
@@ -162,10 +181,10 @@ void Machine::sync() {
 
 void Machine::schedule() {
   const Video& v = gpu.pal ? Pal : Ntsc; const u64 span = u64(v.dots) * CpuClock;
-  u64 d = std::min<u64>({SampleCycles - samplePhase, (span - linePhase + v.clock - 1) / v.clock, serial.next()});
+  u64 d = std::min<u64>({SampleCycles - samplePhase, (span - linePhase + v.clock - 1) / v.clock, serial.next(), mdec.next()});
   for (u32 n = 0; n < 3; n++) {
     const Timer& t = timers[n]; u32 source = t.mode >> 8 & 3; if (!(t.mode & 0x30) || t.waiting || (n < 2 && source & 1)) continue;
-    u64 left = 0x10000; if (t.mode & 0x10 && t.target > t.count) left = t.target - t.count; if (t.mode & 0x20) left = std::min<u64>(left, 0xffff - std::min(t.count, 0xfffeu));
+    u64 left = 0x10000; if (t.mode & 0x10 && t.target > t.count) left = t.target - t.count; else if (t.mode & 0x18 && t.target && t.count == t.target) left = t.target + 1; if (t.mode & 0x20) left = std::min<u64>(left, 0xffff - std::min(t.count, 0xfffeu));
     d = std::min(d, n == 2 && source & 2 ? left * 8 - t.part : left);
   }
   nextEvent = cycles + std::max<u64>(d, 1);
@@ -183,12 +202,28 @@ void Machine::finishDma(u32 n) {
   if (dicr >> (16 + n) & 1) dicr |= 1u << (24 + n);
   pollDma(before);
 }
+// The decoder takes compressed data and gives pixels at its own pace, so both channels advance together.
+void Machine::moveVideo() {
+  for (bool moved = true; moved;) {
+    moved = false;
+    for (u32 n = 0; n < 2; n++) {
+      if (!videoLeft[n] || (n ? !mdec.outEnabled || !mdec.ready() : !mdec.inEnabled || !mdec.wants())) continue;
+      u32 a = dma[n][0] & 0xfffffc, step = dma[n][2] & 2 ? ~3u : 4, count = std::min(videoLeft[n], n ? mdec.ready() : 32u);
+      for (u32 i = 0; i < count; i++, a += step) { if (n) setRamWord(a, mdec.dma()); else mdec.write(ramWord(a)); }
+      dma[n][0] = a & 0xffffff; videoLeft[n] -= count; moved = true;
+      if (u32 size = dma[n][1] & 0xffff; size && dma[n][2] >> 9 & 3) dma[n][1] = size | (videoLeft[n] + size - 1) / size << 16;
+      if (!videoLeft[n]) dmaDone[n] = cycles + count;
+    }
+  }
+  nextEvent = 0;
+}
 void Machine::startDma(u32 n) {
   u32 c = dma[n][2], mode = c >> 9 & 3; if (!(c & 0x01000000) || dmaDone[n] || !(dpcr >> (n * 4 + 3) & 1) || (mode == 0 && !(c & 0x10000000))) return;
   u32 a = dma[n][0] & 0xfffffc, size = dma[n][1] & 0xffff, blocks_ = dma[n][1] >> 16, step = c & 2 ? ~3u : 4; bool out = c & 1; u64 cost = 1;
   if (!size) size = 0x10000;
   if (!blocks_) blocks_ = 0x10000;
   u32 words = mode == 1 ? size * blocks_ : size;
+  if (n < 2 && mode < 2 && out == !n) { if (!videoLeft[n]) { videoLeft[n] = words; dma[n][2] &= ~0x10000000u; moveVideo(); } return; }
   if (mode == 2) {
     if (n != 2 || !out) { unsupported = "linked-list DMA on channel " + std::to_string(n); return; }
     for (u32 nodes = 0;; nodes++) {
@@ -204,7 +239,7 @@ void Machine::startDma(u32 n) {
     case 3: for (u32 i = 0; i < words; i++, a += step) setRamWord(a, cdrom.dma()); break;
     case 4: for (u32 i = 0; i < words; i++, a += step) { if (out) { u32 v = ramWord(a); spu.push((u16)v); spu.push((u16)(v >> 16)); } else { u32 v = spu.pull(); setRamWord(a, v | u32(spu.pull()) << 16); } } break;
     case 6: for (u32 i = 0; i < words; i++, a -= 4) setRamWord(a, i + 1 == words ? 0xffffff : (a - 4) & 0x1fffff); break;
-    default: unsupported = n < 2 ? "video decoder (MDEC) DMA" : "expansion port DMA"; return;
+    default: unsupported = "DMA on channel " + std::to_string(n); return;
     }
     cost = u64(words) * rate[n]; if (mode == 1) { dma[n][0] = a & 0xffffff; dma[n][1] &= 0xffff; }
   }
@@ -252,7 +287,8 @@ u32 Machine::readRegister(u32 p, u32 size) {
       case 0x0f4: v = dicr; break;
       case 0x810: v = gpu.read(); break;
       case 0x814: v = gpu.status(vblank ? false : gpu.interlaced() ? odd : line & 1); break;
-      case 0x824: v = 0x80040000; break;   // video decoder idle, output empty
+      case 0x820: v = mdec.read(); moveVideo(); break;
+      case 0x824: v = mdec.status(); break;
       default: if (w < 0x040 || w == 0x060) v = control[w == 0x060 ? 15 : w >> 2 & 15]; else if (!unmapped++) firstUnmapped = p;
     }
     v >>= (o & 3) * 8;
@@ -270,7 +306,7 @@ void Machine::writeRegister(u32 p, u32 value, u32 size) {
     u32 n = w >> 4 & 7, k = std::min(w >> 2 & 3, 2u); u32 x = merge(dma[n][k]);
     if (k == 0) x &= 0xffffff;
     if (k == 2) x = n == 6 ? (x & 0x51000000) | 2 : x & 0x71770703;
-    dma[n][k] = x; if (k == 2) { if (!(x & 0x01000000)) dmaDone[n] = 0; startDma(n); } return;
+    dma[n][k] = x; if (k == 2) { if (!(x & 0x01000000)) { dmaDone[n] = 0; if (n < 2) videoLeft[n] = 0; } startDma(n); } return;
   }
   if (w >= 0x100 && w < 0x130) {
     u32 n = w >> 4 & 3, k = w & 15; Timer& t = timers[n];
@@ -287,8 +323,8 @@ void Machine::writeRegister(u32 p, u32 value, u32 size) {
   case 0x0f4: { bool before = dicr >> 31; u32 x = merge(dicr & 0xffffff); dicr = (x & 0xff803f) | (x & 0x7f0000) | (dicr & 0x7f000000 & ~(v & mask)) | (dicr & 0x80000000); pollDma(before); return; }
   case 0x810: gpu.gp0(value); return;
   case 0x814: gpu.gp1(value); gpu.pal = gpu.status(false) >> 20 & 1; return;
-  case 0x820: unsupported = "video decoder (MDEC)"; return;
-  case 0x824: return;                   // reset and DMA enables of the idle video decoder
+  case 0x820: mdec.write(value); moveVideo(); return;
+  case 0x824: mdec.control(value); moveVideo(); return;
   }
   if (w < 0x040 || w == 0x060) { u32& c = control[w == 0x060 ? 15 : w >> 2 & 15]; c = merge(c); }
   else if (!unmapped++) firstUnmapped = p;

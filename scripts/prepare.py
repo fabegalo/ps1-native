@@ -1,7 +1,9 @@
 """Prepare original console code as a native module: discover, compile, run cold, add what was missing, repeat."""
 import argparse, concurrent.futures as cf, hashlib, json, os, pathlib, shutil, subprocess, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from r3000 import Image, cut, discover, emit
+from discover import discover
+from r3000 import Image, cut, emit
+from tracks import disc_set, tracks, write
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RUNTIME = ROOT/'src/runtime'
@@ -24,9 +26,9 @@ def compiler():
 
 class Prepared:
     """Blocks of one firmware or disc, their objects and the linked module."""
-    def __init__(self, directory, clang):
+    def __init__(self, directory, clang, base=None):
         self.dir, self.clang = directory, clang
-        self.groups, self.known = [], set()
+        self.groups, self.known = [], set(base.known) if base else set()     # blocks of the base module are not repeated
         directory.mkdir(parents=True, exist_ok=True)
         inputs = [RUNTIME/'guest.h', ROOT/'scripts/r3000.py']
         self.key = hashlib.sha256(b''.join(p.read_bytes() for p in inputs) + ' '.join(FLAGS).encode()).hexdigest()
@@ -34,7 +36,7 @@ class Prepared:
         if (directory/'blocks.json').exists():
             saved = json.loads((directory/'blocks.json').read_text())
             self.groups = [[(pc, tuple(w)) for pc, w in g] for g in saved['groups']]
-            self.known = {b for g in self.groups for b in g}
+            self.known |= {b for g in self.groups for b in g}
             if saved['key'] != self.key or not self.module.exists(): self.build(range(len(self.groups)))
 
     def run(self, *args): subprocess.run([str(a) for a in (self.clang, *args)], check=True)
@@ -77,13 +79,35 @@ def grow(store, rom, report, snapshot):
     store.add(discover(image, [pc], store.known)[1] | {block})
 
 
-def prepare(firmware, console, out, arguments, rounds, budget, clang):
+def disc_directory(firmware_directory, disc):
+    """A game is prepared per firmware, because the firmware decides what is loaded around it. Its discs share one module, named after the first."""
+    with open(tracks(disc_set(disc)[0])[0][4], 'rb') as f: return firmware_directory/('disc-' + hashlib.sha256(f.read(1 << 24)).hexdigest()[:16])
+
+
+def insert(directory, disc):
+    """Describe every disc of the game for the runtime, with the chosen one inside."""
+    cues = disc_set(disc); arguments = []
+    for n, cue in enumerate(cues, 1):
+        suffix = str(n) if n > 1 else ''; write(cue, directory/f'tracks{suffix}.txt'); arguments += [f'--disc{suffix}', str(directory/f'tracks{suffix}.txt')]
+    return [*arguments, '--tray', str(cues.index(pathlib.Path(disc).resolve())+1)]
+
+
+def modules(firmware_directory, disc_directory_=None):
+    found = ['--module', str(firmware_directory/f'module{SUFFIX}')]
+    if disc_directory_:
+        if (disc_directory_/f'module{SUFFIX}').exists(): found += ['--game', str(disc_directory_/f'module{SUFFIX}')]
+    return found
+
+
+def prepare(firmware, console, out, arguments, rounds, budget, clang, disc=None):
     rom = firmware.read_bytes()
     if len(rom) != 0x80000: raise SystemExit('Expected a 512 KiB PlayStation firmware image')
-    began = time.time(); store = Prepared(out, clang); snapshot = out/'missing.ram'
+    began = time.time(); firmware_store = store = Prepared(out, clang); snapshot = out/'missing.ram'
     if not store.groups: print('firmware blocks', store.add(discover(Image(0xbfc00000, rom), [0xbfc00000, 0xbfc00180], set())[1]), flush=True)
+    if disc:
+        out = disc_directory(out, disc); store = Prepared(out, clang, firmware_store); arguments = [*insert(out, disc), *arguments]; snapshot = out/'missing.ram'
     for turn in range(rounds):
-        result = subprocess.run([str(console), '--bios', str(firmware), '--module', str(store.module), '--snapshot', str(snapshot), *arguments], capture_output=True, text=True, timeout=110)
+        result = subprocess.run([str(console), '--bios', str(firmware), *modules(firmware_store.dir, disc and out), '--snapshot', str(snapshot), *arguments], capture_output=True, text=True, timeout=110)
         print(f'{time.time()-began:6.1f}s {result.stdout.strip()} {result.stderr.strip()}', flush=True)
         if result.returncode != 3: return result.returncode
         if time.time() - began > budget: print('time budget reached; run again to continue'); return 3
@@ -94,9 +118,9 @@ def prepare(firmware, console, out, arguments, rounds, budget, clang):
 def main():
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument('firmware', type=pathlib.Path); a.add_argument('--console', type=pathlib.Path, default=ROOT/'build'/('ps1-console' + ('.exe' if sys.platform == 'win32' else '')))
-    a.add_argument('--rounds', type=int, default=40); a.add_argument('--budget', type=float, default=85); a.add_argument('arguments', nargs='*', help='console arguments after --')
+    a.add_argument('--disc', type=pathlib.Path, help='CUE sheet'); a.add_argument('--rounds', type=int, default=40); a.add_argument('--budget', type=float, default=85); a.add_argument('arguments', nargs='*', help='console arguments after --')
     o = a.parse_args(); name = hashlib.sha256(o.firmware.read_bytes()).hexdigest()[:16]
-    sys.exit(prepare(o.firmware, o.console, ROOT/'.local/prepared'/name, o.arguments, o.rounds, o.budget, compiler()))
+    sys.exit(prepare(o.firmware, o.console, ROOT/'.local/prepared'/name, o.arguments, o.rounds, o.budget, compiler(), o.disc))
 
 
 if __name__ == '__main__': main()

@@ -2,9 +2,44 @@
 
 The initial Windows host inspection identified Stuart Little 2 (US) and Tetris Plus (US) from original Mode 2 CUE/BIN images. The second disc has 51 audio tracks and a volume descriptor spanning the disc. The inspector bounds file reads to the data track. A PS2 image with BOOT2 was rejected.
 
+## Catalog · 2026-12-22
+
+The four games in the catalog start from the original 3.0 A menu, with the disc inserted there, and run from native code only.
+
+| Game | Reached with scripted input | Not checked |
+| --- | --- | --- |
+| Crash Bandicoot | N. Sanity Beach | Saving |
+| Tetris Plus | Title, Classic mode to game over, Edit and Option modes, saving | Puzzle and VS modes |
+| Stuart Little 2 | First training level and its dialogue | Saving, later levels |
+| Driver 2 (v1.1, two discs) | Driving in Chicago, changing discs | Missions, saving, cities on disc 2 |
+
+- MDEC video and XA-ADPCM sound now work. The opening videos of the three new games show.
+- The sound of the opening video of Driver 2 was compared with a separate decode of the same disc sectors: correlation 0.999 to 1.000 in each of its six seconds, with no drift and no gaps in the queue. The recorded sound of the other two games had no clipping. None of the three has been judged by ear.
+- Saving inside a game: Tetris Plus saved its options with sound set to mono. After a restart it came back in mono, where the default is stereo.
+- Changing discs: with disc 2 inside, Driver 2 did not load Chicago, which is on disc 1. After changing back it loaded and drove. Las Vegas and Rio stay greyed in its menu with either disc. The point where the story asks for disc 2 has not been reached.
+- Stuart Little 2 reported a missing controller until the controller acknowledge became a pulse of 68 cycles, the length ares uses.
+- Native code and the test control matched in all four games: 1,800 frames of Crash Bandicoot, 3,200 of Tetris Plus and of Stuart Little 2, and 8,800 of Driver 2, into Chicago.
+- In the window, over 2,100 frames from power-on, average work per frame was 2.6 to 3.2 ms in the three new games, with no sound gaps. One frame of Stuart Little 2 took 33.9 ms. Driving in Chicago was only timed without a window: 99% of frames took under 5.8 ms, with single frames of 21 to 43 ms.
+
+## First game · 2026-12-22
+
+Crash Bandicoot (USA) starts from the original 3.0 A menu and is playable in N. Sanity Beach, from native code only.
+
+- Path tested in the window with keyboard input: power on with the lid open, reach the original menu, insert the disc, pass the logos and the title menu, enter the level, run, jump and use the spin. Starting with the disc already inside also works. The rest of the game has not been played.
+- Over 5,100 frames in the window, each frame took 2.1 ms of work on average and 7.3 ms at worst. The display interval averaged 16.72 ms, the rate of the console.
+- The test-only interpreter matched the native code for 5,000 frames from power-on into the level, over 1.4 billion instructions.
+- Preparing the disc took about 30 s after the firmware was ready.
+- Root counters that stopped exactly on their target ran on to 65535, so the game's own clock ran eight times slow. A regression test covers it.
+- A repeated CD-ROM Init no longer restarts the one in progress. The original boot depends on this.
+- The disc drive now takes the time to change speed, restart and seek that ares models. Discs had loaded too early, which cut the firmware's boot sound while it still played: at the moment of the cut its peak fell from about 2,400 to 700 or less, out of 32,767. The game's first screen now appears about 5.6 s later. These times have not been compared with a real console.
+- The window now keeps 50 ms of sound ahead of the device. Without it, six gaps were counted in 1,500 frames, heard as clicks in the boot sound. With it, a run of 2,700 frames had none.
+- Code run from the firmware ROM now takes the bus time given by the ROM and common delay registers, 25 to 33 cycles per word instead of a fixed two. Before, the game took over 260 frames too early and cut the boot sound while its echo was still loud. The game turns off echo writes there, and psx-spx documents that the chip keeps playing its buffer. The echo left repeating fell from about 260 to 55 RMS, against 4,500 at the loudest part of the logo. It has not been compared with a real console.
+- With this timing, native code and the test control matched for 1,700 frames across the handover. The path from the menu to the first level ran 6,600 frames, and the menus of the four firmwares still open.
+- Memory cards: the original card manager of 3.0 A copied a two-block save between cards with identical data, and it was still there after a restart. Crash Bandicoot reads the card on its load screen. Changed cards are written to disk half a second after the last write, so ending the session abruptly keeps the save.
+
 ## Original menu · 2026-12-22
 
-The project now has its own translator and runtime. Original firmware is translated offline to C++, compiled into a native module and run with no interpreter in the product. Windows x64 is the only host tested so far.
+The project now has its own translator and runtime. Original firmware is translated offline to C++, compiled into a native module and run with no interpreter in the product. Firmware has been run on Windows x64 only. The console core builds and passes its hardware and translator tests in CI on Windows x64, Linux x64, Linux ARM64 and macOS.
 
 - Firmware 3.0 A (US), 4.1 E (Europe) and 1.0 J (Japan) show the original boot logo and main menu. In 3.0 A, scripted controller input opened the Memory Card screen, formatted a blank card, returned to the menu and opened the CD Player. Firmware 4.5 A (PSone) shows its own different menu.
 - `scripts/play.py` opened 3.0 A in a window and keyboard input opened the CD Player. Over 1,500 frames, each frame took 2.5 ms of work on average and 5.4 ms at worst. The display interval averaged 16.8 ms against the 16.7 ms of the console. The first frame waited 145 ms while the window opened.
@@ -12,8 +47,8 @@ The project now has its own translator and runtime. Original firmware is transla
 - Preparing one firmware up to the menu takes about 55 to 60 s, nearly all in the compiler.
 - A separate test-only interpreter ran 3.0 A side by side for 1,400 frames, from power-on through the Memory Card and CD Player screens, and 4.1 E for 700 frames. Registers matched after every block, and memory, video memory and sound memory matched at the end, over 629 million instructions. It shares the device code with the runtime, so this validates the translator and not the devices.
 - 36,000 random block cases matched across three seeds, and all five defects planted in the translator were detected.
-- Not done: booting a disc, XA-ADPCM, MDEC, analog controllers and GPU drawing time. Unsupported hardware use stops with an explicit message. Every instruction costs a fixed two cycles, so firmware timing is approximate.
-- Discs carry code outside the boot executable. A sampled scan found it in 13 other files of Tetris Plus and 15 of Stuart Little 2. No game code has run.
+- Not done: analog controllers and GPU drawing time. Unsupported hardware use stops with an explicit message. Instructions outside the firmware ROM cost a fixed two cycles, so timing is approximate.
+- Discs carry code outside the boot executable. A sampled scan found it in 13 other files of Tetris Plus and 15 of Stuart Little 2.
 
 ## Backend candidates
 

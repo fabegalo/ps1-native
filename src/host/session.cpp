@@ -31,9 +31,17 @@ bool parse(int argc, char** argv, Options& o, std::string& error) {
 
 bool Content::attach(Machine& m, const Options& o, std::string& error) {
   if (!m.loadFirmware(o.get("bios"))) { error = "firmware must be an original 512 KiB image"; return false; }
-  const Module* module = load(o.get("module")); if (!module) { error = "cannot load native module " + o.get("module"); return false; }
-  if (!m.addModule(*module)) { error = "native module was prepared for another runtime version"; return false; }
-  if (auto d = o.get("disc"); !d.empty()) { if (!disc.load(d, error)) return false; m.cdrom.disc = &disc; }
+  for (const char* name : {"module", "game"}) {
+    std::string path = o.get(name); if (path.empty() && name[0] == 'g') continue;
+    const Module* module = load(path); if (!module) { error = "cannot load native module " + path; return false; }
+    if (!m.addModule(*module)) { error = "native module was prepared for another runtime version: " + path; return false; }
+  }
+  // The discs of one game: --disc, --disc2 and so on. --tray names the one inside.
+  for (; discCount < MaxDiscs; discCount++) { auto d = o.get(discCount ? "disc" + std::to_string(discCount + 1) : "disc"); if (d.empty()) break; if (!discs[discCount].load(d, error)) return false; }
+  if (discCount) {
+    tray = (u32)std::stoul(o.get("tray", "1")) - 1; if (tray >= discCount) { error = "no such disc: " + o.get("tray"); return false; }
+    if (o.get("lid") != "open") m.cdrom.disc = &discs[tray];
+  }
   for (int i = 0; i < 2; i++) {
     cardPaths[i] = o.get("card" + std::to_string(i + 1)); if (cardPaths[i].empty()) continue;
     auto& data = cards[i].data; std::ifstream f(cardPaths[i], std::ios::binary);
@@ -53,16 +61,27 @@ bool Content::save(std::string& error) {
   return true;
 }
 
+void Content::frame(Machine& m) {
+  if (closing && !--closing) lid(m, true);
+  bool now = false;
+  for (int i = 0; i < 2; i++) { if (cardWrites[i] != cards[i].writes) { cardWrites[i] = cards[i].writes; cardQuiet[i] = 0; } else if (cards[i].dirty && ++cardQuiet[i] == 30) now = true; }
+  std::string later; if (now) save(later);   // a failure is tried again and reported when the session ends
+}
+
 bool Script::parse(const std::string& s, std::string& error) {
   static const std::map<std::string, int> names = {{"select", 0}, {"start", 3}, {"up", 4}, {"right", 5}, {"down", 6}, {"left", 7}, {"l2", 8}, {"r2", 9}, {"l1", 10}, {"r1", 11}, {"triangle", 12}, {"circle", 13}, {"cross", 14}, {"square", 15}};
   std::stringstream in(s); std::string item;
   while (std::getline(in, item, ',')) {
-    auto colon = item.find(':'); auto b = colon == item.npos ? names.end() : names.find(item.substr(colon + 1));
+    auto colon = item.find(':'); std::string what = colon == item.npos ? "" : item.substr(colon + 1);
+    if (what == "insert" || what == "eject") { lids.push_back({(u32)std::stoul(item), 0, what == "insert"}); continue; }
+    if (what.size() == 5 && !what.compare(0, 4, "disc") && what[4] > '0' && what[4] <= '9') { lids.push_back({(u32)std::stoul(item), u32(what[4] - '0'), true}); continue; }
+    auto b = colon == item.npos ? names.end() : names.find(item.substr(colon + 1));
     if (b == names.end()) { error = "invalid input " + item; return false; }
     presses.push_back({(u32)std::stoul(item), u16(1u << b->second)});
   }
   return true;
 }
+void Script::drive(Machine& m, Content& c) const { m.serial.buttons[0] = at(m.frame); for (auto& l : lids) if (l.frame == m.frame) { if (l.disc) c.change(m, l.disc - 1); else c.lid(m, l.close); } }
 u16 Script::at(u32 f) const { u16 v = 0xffff; for (auto& p : presses) if (f >= p.frame && f < p.frame + 8) v &= u16(~p.mask); return v; }
 
 bool writeImage(const std::string& path, const Frame& f) {

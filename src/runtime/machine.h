@@ -3,6 +3,7 @@
 #include "gpu.h"
 #include "gte.h"
 #include "guest.h"
+#include "mdec.h"
 #include "spu.h"
 #include <memory>
 #include <string>
@@ -11,7 +12,7 @@
 
 struct Machine : Core {
   enum class Stop { Frame, Missing, Unsupported };
-  Gte gte; Gpu gpu; Spu spu; Cdrom cdrom; Serial serial;
+  Gte gte; Gpu gpu; Mdec mdec; Spu spu; Cdrom cdrom; Serial serial;
   u32 pc = 0xbfc00000, frame = 0;
   std::vector<s16> audio;               // interleaved stereo at 44.1 kHz, drained by the host
   std::string* tty = nullptr;           // observes the firmware console output, never changes it
@@ -24,6 +25,9 @@ struct Machine : Core {
   bool addModule(const Module&);
   Stop runFrame();                      // until the next vertical blank
   Stop dispatch(const Block*& block);   // finds the native block at pc
+  u32 run(const Block&);                // one block and the bus time it takes
+  u32 romWait = 0;                      // ROM data reads of the running block
+  u32 romCycles(u32 size) const;        // one read of the firmware ROM
   u32 boundary(u32 next);               // devices and interrupts between blocks
   void reset();
 
@@ -40,7 +44,7 @@ private:
   std::vector<u8> memory, rom, pages; std::vector<const Block*> table;
   std::unordered_map<u32, std::vector<const Block*>> index;
   Timer timers[3]; u32 istat = 0, imask = 0, control[16]{}, cacheControl = 0;
-  u32 dma[7][3]{}, dpcr = 0x07654321, dicr = 0; u64 dmaDone[7]{};
+  u32 dma[7][3]{}, dpcr = 0x07654321, dicr = 0; u64 dmaDone[7]{}; u32 videoLeft[2]{};   // words the two video decoder channels still have to move
   u64 synced = 0, nextEvent = 0, linePhase = 0; u32 line = 0, samplePhase = 0; bool vblank = false, odd = false, spuLine = false, gpuLine = false;
 
   void irq(u32 n) { istat |= 1u << n; }
@@ -50,6 +54,7 @@ private:
   void tick(u32 n, u32 ticks);
   void startDma(u32 channel);
   void finishDma(u32 channel);
+  void moveVideo();
   void pollDma(bool before);
   u32 readRegister(u32 p, u32 size);
   void writeRegister(u32 p, u32 value, u32 size);

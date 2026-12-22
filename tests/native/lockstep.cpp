@@ -10,7 +10,7 @@ int main(int argc, char** argv) {
   while (a.frame < frames) {
     a.serial.buttons[0] = b.serial.buttons[0] = script.at(a.frame); const Block* block;
     if (a.dispatch(block) != Machine::Stop::Frame) { printf("missing %08x frame %u\n", a.pc, a.frame); return 3; }
-    u32 next = block->run(a); u64 cycles = b.cycles; while (b.retired < a.retired) k.step();
+    u32 next = a.run(*block); u64 cycles = b.cycles; while (b.retired < a.retired) k.step();
     b.cycles = cycles + (a.cycles - cycles);
     if (next != k.pc) return a.pc = next, differs("branch");
     u32 na = a.boundary(next), nb = b.boundary(k.pc); if (na != nb) return differs("interrupt"); a.pc = na;

@@ -38,6 +38,15 @@ static void system() {
   CHECK(r(0x1f8010e8) & 0x01000000); wait(100); CHECK(!(r(0x1f8010e8) & 0x01000000)); CHECK(r(0x1f801070) & 8); CHECK(r(0x1f8010f4) >> 31);
   w(0x1f801070, ~8u); CHECK(!(r(0x1f801070) & 8)); w(0x1f8010f4, 0x40c00000); CHECK(!(r(0x1f8010f4) >> 24));
   w(0x1f801128, 1000); w(0x1f801124, 0x0258); wait(7999); CHECK(r(0x1f801120) == 999); CHECK(!(r(0x1f801070) & 0x40)); wait(1); CHECK(r(0x1f801070) & 0x40); CHECK(r(0x1f801124) & 0x800);
+  // A repeating timer keeps its period, also when time stops exactly on the target.
+  for (u32 stride : {1u, 8u, 700u}) {
+    w(0x1f801070, 0); w(0x1f801128, 1000); w(0x1f801124, 0x0258); u32 hits = 0;
+    for (u32 done = 0; done < 1001 * 8 * 50 + 100; done += stride) { wait(stride); if (r(0x1f801070) & 0x40) { hits++; w(0x1f801070, ~0x40u); } }
+    CHECK(hits == 50);
+  }
+  // Firmware ROM timing follows the values the firmware programs at power-on, then the ones it uses later.
+  w(0x1f801010, 0x13243f); w(0x1f801020, 0x31125); CHECK(m.romCycles(1) == 7 && m.romCycles(2) == 13 && m.romCycles(4) == 25);
+  w(0x1f801020, 0x132c); CHECK(m.romCycles(4) == 33);
   u32 before = m.frame; for (u32 i = 0; i < 33868800 / 100; i++) wait(100); CHECK(m.frame - before == 59 || m.frame - before == 60);
   CHECK(m.audio.size() / 2 > 44000 && m.audio.size() / 2 <= 44100);
   // Store into a page holding a verified block drops it.
@@ -49,10 +58,59 @@ static void card() {
   auto wait = [&](u32 n) { m.cycles += n; m.boundary(0x80001000); };
   auto send = [&](u8 v) { m.writeBus(0x1f801040, v, 1); for (int i = 0; i < 40; i++) wait(50); return (u8)m.readBus(0x1f801040, 1); };
   auto select = [&] { m.writeBus(0x1f80104a, 0, 2); m.writeBus(0x1f80104e, 0x88, 2); m.writeBus(0x1f80104a, 0x1003, 2); };
-  select(); m.serial.buttons[0] = 0xbff7; send(1); CHECK(send(0x42) == 0x41); CHECK(send(0) == 0x5a); CHECK(send(0) == 0xf7); CHECK(send(0) == 0xbf);
+  select(); m.serial.buttons[0] = 0xbff7; m.writeBus(0x1f801040, 1, 1); { bool seen = false, gone = false; for (int i = 0; i < 100; i++) { wait(20); bool on = m.readBus(0x1f801044, 2) & 0x80; seen |= on; gone = seen && !on; } CHECK(seen && gone && m.readBus(0x1f801044, 2) & 0x200); }   // a short pulse, while the interrupt stays
+  m.readBus(0x1f801040, 1); CHECK(send(0x42) == 0x41); CHECK(send(0) == 0x5a); CHECK(send(0) == 0xf7); CHECK(send(0) == 0xbf);
   select(); u8 sum = 0 ^ 5; for (u8 v : {0x81, 0x57, 0, 0, 0, 5}) send(v); for (u32 i = 0; i < 128; i++) { send((u8)i); sum ^= (u8)i; } send(sum); CHECK(send(0) == 0x5c); CHECK(send(0) == 0x5d); CHECK(send(0) == 'G');
-  CHECK(c.dirty && c.data[5 * 128 + 127] == 127 && c.data[4 * 128 + 127] == 0);
+  CHECK(c.writes == 1); CHECK(c.dirty && c.data[5 * 128 + 127] == 127 && c.data[4 * 128 + 127] == 0);
   select(); for (u8 v : {0x81, 0x52, 0, 0, 0, 5}) send(v); for (int i = 0; i < 4; i++) send(0); CHECK(send(0) == 0); CHECK(send(0) == 1);
 }
 
-int main() { geometry(); graphics(); system(); card(); printf(failures ? "%d checks failed\n" : "hardware checks passed\n", failures); return failures != 0; }
+struct Drive {
+  Cdrom c;
+  void wait(int n) { while (n-- > 0) c.advance(1000); }
+  void out(u32 bank, u32 reg, u8 v) { c.write(0, (u8)bank); c.write(reg, v); }
+  int kind() { c.write(0, 1); return c.read(3) & 7; }
+  void clear() { out(1, 3, 7); }
+  // Sends a command and returns its first status byte.
+  u8 send(u8 command, std::vector<u8> parameters = {}) { for (u8 v : parameters) out(0, 2, v); out(0, 1, command); wait(50); CHECK(kind() == 3); u8 v = c.read(1); clear(); return v; }
+  int complete() { int n = 0; while (!kind() && n < 100000) { wait(1); n++; } CHECK(kind() == 2); clear(); return n; }
+};
+
+static void drive() {
+  Disc d; d.tracks.push_back({"", false, 0, 100, 0}); d.end = 100;
+  { Drive a; CHECK(a.send(1) & 0x10); a.c.lid(&d); CHECK(a.send(1) & 0x10); CHECK(!(a.send(1) & 0x10));   // "was open" is reported once more
+    a.send(6); a.c.lid(nullptr); CHECK(a.kind() == 5); a.clear(); CHECK(a.send(1) & 0x10); a.wait(2000); CHECK(a.kind() == 0); }
+  // Init sent again while the first one is still running does not restart it.
+  { Drive a; a.c.disc = &d; a.send(0x0a); int done = 0; for (int i = 0; i < 6 && !done; i++) { a.out(0, 1, 0x0a); a.wait(1000); done = a.kind() == 2; } CHECK(done); }
+  // Changing the disc speed delays the next seek, an unchanged speed does not.
+  { Drive a; a.c.disc = &d; a.send(0x0e, {0x80}); a.send(2, {0, 2, 0x20}); a.send(0x15); int first = a.complete();
+    a.send(0x0e, {0x80}); a.send(2, {0, 2, 0x40}); a.send(0x15); int again = a.complete(); CHECK(first > 17000 && first < 21000); CHECK(again > 1500 && again < 3000); }
+}
+
+static void video() {
+  static Machine m; auto r = [&](u32 a) { return m.readBus(a, 4); }; auto w = [&](u32 a, u32 v) { m.writeBus(a, v, 4); };
+  auto wait = [&](u32 n) { for (u32 i = 0; i < n; i += 64) { m.cycles += 64; m.boundary(0x80001000); } };
+  w(0x1f801824, 0x80000000); CHECK(r(0x1f801824) == 0x80040000); w(0x1f801824, 0x60000000);
+  w(0x1f801820, 0x40000001); for (int i = 0; i < 32; i++) w(0x1f801820, 0x02020202);
+  static const s16 base[8][8] = {{23170, 23170, 23170, 23170, 23170, 23170, 23170, 23170}, {32138, 27245, 18204, 6392, -6393, -18205, -27246, -32139}, {30273, 12539, -12540, -30274, -30274, -12540, 12539, 30273},
+    {27245, -6393, -32139, -18205, 18204, 32138, 6392, -27246}, {23170, -23171, -23171, 23170, 23170, -23171, -23171, 23170}, {18204, -32139, 6392, 27245, -27246, -6393, 32138, -18205}, {12539, -30274, 30273, -12540, -12540, 30273, -30274, 12539}, {6392, -18205, 27245, -32139, 32138, -27246, 18204, -6393}};
+  w(0x1f801820, 0x60000000); for (int i = 0; i < 32; i++) { u32 v; memcpy(&v, (const u8*)base + i * 4, 4); w(0x1f801820, v); } CHECK(!(r(0x1f801824) >> 29 & 1));
+  // A flat 8-bit block: 100 * 2 / 8 = 25, unsigned 153.
+  w(0x1f801820, 0x28000001); w(0x1f801820, 0xfe000000 | 1 << 10 | 100); wait(1000); for (int i = 0; i < 16; i++) CHECK(r(0x1f801820) == 0x99999999); CHECK(r(0x1f801824) >> 31); CHECK(!(r(0x1f801824) >> 29 & 1));
+  // The first horizontal frequency is bright on the left and equal in all rows.
+  w(0x1f801820, 0x2c000002); w(0x1f801820, 100u << 16 | 1 << 10); w(0x1f801820, 0xfe00fe00); wait(1000); u32 a = r(0x1f801820), b = r(0x1f801820); CHECK((s8)a > (s8)(a >> 24) && (s8)(a >> 24) > 0 && (s8)b < 0 && (s8)(b >> 24) < (s8)b); CHECK(r(0x1f801820) == a);
+  w(0x1f801824, 0xe0000000);
+  // Two colour macroblocks through both DMA channels: strong red, then its luma half on the right only.
+  auto put = [&](u32 at, u16 v) { m.writeBus(0x80010000 + at * 2, v, 2); }; u32 n = 0;
+  for (int k = 0; k < 2; k++) for (int c = 0; c < 6; c++) { put(n++, u16(1 << 10 | (c == 0 ? 200 : c == 1 ? 0 : k && !(c & 1) ? 0 : 200))); put(n++, 0xfe00); }
+  while (n < 64) put(n++, 0xfe00);
+  w(0x1f8010f0, 0x88); w(0x1f8010f4, 0x00830000); w(0x1f801074, 8); w(0x1f801820, 0x38000020);
+  w(0x1f801080, 0x10000); w(0x1f801084, 1 << 16 | 32); w(0x1f801088, 0x01000201);
+  w(0x1f801090, 0x20000); w(0x1f801094, 8 << 16 | 32); w(0x1f801098, 0x01000200); CHECK(r(0x1f801098) >> 24 & 1);
+  wait(8000); CHECK(!(r(0x1f801098) >> 24 & 1)); CHECK(!(r(0x1f801088) >> 24 & 1)); CHECK((r(0x1f8010f4) >> 24 & 3) == 3); CHECK(r(0x1f801070) & 8);
+  // Luma 50 and red difference 50: red 50 + 70, green 50 - 36, blue 50, all over 128.
+  u32 red = u32(248 >> 3 | (142 >> 3) << 5 | (178 >> 3) << 10), dark = u32(198 >> 3 | (92 >> 3) << 5 | (128 >> 3) << 10);
+  CHECK(r(0x80020000) == red * 0x10001); CHECK(r(0x800201fc) == red * 0x10001); CHECK(r(0x80020200) == dark * 0x10001); CHECK(r(0x80020210) == red * 0x10001);
+}
+
+int main() { geometry(); graphics(); system(); card(); drive(); video(); printf(failures ? "%d checks failed\n" : "hardware checks passed\n", failures); return failures != 0; }

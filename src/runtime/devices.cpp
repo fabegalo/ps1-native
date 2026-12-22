@@ -1,14 +1,26 @@
-// CD-ROM command responses follow ares (ISC), ares/ps1/disc/command.cpp at 99a40a48, and psx-spx.
+// CD-ROM command responses, seek and spindle times and compressed audio follow ares (ISC), ares/ps1/disc/command.cpp, drive.cpp and cdxa.cpp at 99a40a48, and psx-spx.
 #include "devices.h"
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <sstream>
 
 namespace {
 u8 bcd(u32 v) { return u8(v / 10 << 4 | v % 10); }
 u32 fromBcd(u8 v) { return (v >> 4) * 10 + (v & 15); }
 bool validBcd(u8 v) { return (v & 15) < 10 && v >> 4 < 10; }
-constexpr s32 Second = 33868800;
+constexpr s32 Second = 33868800, Tick = Second / 75;     // one sector at single speed
 s16 clamp16(s32 v) { return (s16)std::clamp(v, -0x8000, 0x7fff); }
+// 37.8 kHz to 44.1 kHz: seven output samples for every six input samples.
+constexpr s16 Resample[29][7] = {
+  {0, 0, 0, 0, -1, 2, -5}, {0, 0, 0, -1, 3, -8, 17}, {0, 0, -1, 3, -8, 16, -35}, {0, -2, 3, -8, 17, -35, 70}, {0, 0, -2, 6, -16, 43, -23},
+  {-2, 3, -5, 5, 10, 26, -68}, {10, -19, 31, -27, 107, -235, 347}, {-34, 60, -74, 166, -365, 635, -839}, {65, -75, 179, -424, 848, -1352, 2062},
+  {-84, 162, -402, 882, -1571, 2810, -4681}, {52, -227, 689, -1471, 3021, -5882, 15367}, {9, 306, -926, 2488, -6016, 21472, 21472},
+  {-266, -67, 1272, -4532, 26516, 15367, -5882}, {1024, -615, -1446, 29883, 9036, -4681, 2810}, {-2680, 3229, 31033, 3229, -2680, 2062, -1352},
+  {9036, 29883, -1446, -615, 1024, -839, 635}, {26516, -4532, 1272, -67, -266, 347, -235}, {-6016, 2488, -926, 306, 9, -68, 26},
+  {3021, -1471, 689, -227, 52, -23, 43}, {-1571, 882, -402, 162, -84, 70, -35}, {848, -424, 179, -75, 65, -35, 16},
+  {-365, 166, -74, 60, -34, 17, -8}, {107, -27, 31, -19, 10, -5, 2}, {10, 5, -5, 3, -1, 0, 0}, {-16, 6, -2, 0, 0, 0, 0}, {17, -8, 3, -2, 1, 0, 0},
+  {-8, 3, -1, 0, 0, 0, 0}, {3, -1, 0, 0, 0, 0, 0}, {-1, 0, 0, 0, 0, 0, 0}};
 }  // namespace
 
 // One line per track: kind first sectors offset path
@@ -40,6 +52,7 @@ void Cdrom::deliver() {
   Reply r = std::move(waiting.front()); waiting.pop_front(); bool before = flag & enable & 7;
   memset(response, 0, sizeof response); responseSize = (u32)std::min<size_t>(16, r.bytes.size()); std::copy_n(r.bytes.begin(), responseSize, response); responseAt = 0;
   if (r.kind == 1 && readySize) { bufferReady = true; }
+  if (trace) { char t[24]; snprintf(t, sizeof t, r.kind == 1 ? " .%u" : " ->%u", r.kind == 1 ? position : r.kind); *trace += t; for (u32 i = 0; r.kind != 1 && i < responseSize; i++) { snprintf(t, sizeof t, ",%02x", response[i]); *trace += t; } }
   flag = r.kind; refresh(before);
 }
 void Cdrom::reply(u8 kind, std::vector<u8> bytes) {
@@ -72,14 +85,29 @@ void Cdrom::write(u32 reg, u8 v) {
     break;
   case 13: flag &= ~(v & 7); if (v & 0x40) params.clear(); if (!flag) deliver(); break;
   case 14: latch[1] = v; break;                      // left CD to right SPU
-  case 15: if (v & 0x20) memcpy(volume, latch, 4); break;
+  case 15: xa.silent = v & 1; if (v & 0x20) memcpy(volume, latch, 4); break;
   }
 }
 
+void Cdrom::lid(Disc* inside) {
+  bool busy = reading || secondTimer > 0; disc = inside; opened = true;                  // stays reported until the next status command
+  if (disc) { motor = true; position = target = 0; spinTimer = 165 * Tick; return; }
+  reading = playing = seeking = motor = haveHeader = bufferReady = false; secondTimer = 0; samples.clear();
+  if (busy) reply(5, {u8(status() | 1), 0x80});
+}
+
+s32 Cdrom::seek() {
+  u32 to = targetSet ? target : position; double far = std::abs(double(to) - double(position)), turn = std::abs(std::sqrt(to + 150.0) - std::sqrt(position + 150.0));
+  double ticks = std::clamp((3 + turn * 0.2 + std::sqrt(turn) * 2.5 + far / 60000) / 2, 1.0, 150.0);
+  position = to; targetSet = false; seeking = true;
+  return std::max(spinTimer, 3 * Tick) + s32(ticks) * Tick;                               // the disc must first reach its speed
+}
+
 void Cdrom::start(bool play) {
-  if (targetSet) { u32 far = position > target ? position - target : target - position; position = target; targetSet = false; seeking = true; sectorTimer = Second / 100 + s32(std::min<u64>(u64(far) * 40, Second / 2)); }
-  else sectorTimer = Second / (mode & 0x80 ? 150 : 75);
-  reading = true; playing = play; waiting.erase(std::remove_if(waiting.begin(), waiting.end(), [](const Reply& r) { return r.kind == 1; }), waiting.end()); samples.clear();
+  if (reading && !playing && !play && !targetSet) return;                                  // already reading from there
+  if (!motor) { motor = true; spinTimer = 165 * Tick; }
+  sectorTimer = seek() + (mode & 0x80 && !play ? Tick / 2 : Tick);
+  bool silent = xa.silent; xa = {}; xa.silent = silent; reading = true; playing = play; waiting.erase(std::remove_if(waiting.begin(), waiting.end(), [](const Reply& r) { return r.kind == 1; }), waiting.end()); samples.clear();
 }
 
 void Cdrom::execute() {
@@ -87,8 +115,9 @@ void Cdrom::execute() {
   auto expect = [&](size_t n) { if (params.size() == n) return true; fail(0x20); return false; };
   auto later = [&](s32 cycles) { second = command; secondTimer = cycles; };
   error = false; std::deque<u8> p = params;
+  if (trace) { char t[8]; snprintf(t, sizeof t, "\n%02x", command); *trace += t; for (u8 v : p) { snprintf(t, sizeof t, " %02x", v); *trace += t; } }
   switch (command) {
-  case 0x01: if (expect(0)) ack(); break;
+  case 0x01: if (expect(0)) { ack(); if (disc) opened = false; } break;
   case 0x02: if (!expect(3)) break;
     if (!validBcd(p[0]) || !validBcd(p[1]) || !validBcd(p[2]) || fromBcd(p[1]) > 59 || fromBcd(p[2]) > 74) { fail(0x10); break; }
     target = (fromBcd(p[0]) * 60 + fromBcd(p[1])) * 75 + fromBcd(p[2]); target = target < 150 ? 0 : target - 150; targetSet = true; ack(); break;
@@ -100,13 +129,14 @@ void Cdrom::execute() {
   case 0x07: if (motor) fail(0x20); else { ack(); later(Second / 2); } break;
   case 0x08: ack(); reading = playing = seeking = false; later(motor ? Second * 2 / 5 : 50000); break;
   case 0x09: ack(); later(reading ? Second / (mode & 0x80 ? 30 : 15) : 7000); reading = playing = seeking = false; break;
-  case 0x0a: ack(); mode = 0x20; reading = playing = seeking = false; motor = disc != nullptr; later(4000000); break;
+  case 0x0a: if (second == 0x0a && secondTimer > 0) break;    // a repeated Init waits for the first one
+    ack(); later(!motor ? 80000000 : mode & 0x80 ? 20000000 : 4000000); mode = 0x20; reading = playing = seeking = false; motor = disc != nullptr; position = 0; targetSet = false; spinTimer = 0; break;
   case 0x0b: muted = true; ack(); break;
   case 0x0c: muted = false; ack(); break;
   case 0x0d: if (!expect(2)) break; filterFile = p[0]; filterChannel = p[1]; ack(); break;
-  case 0x0e: if (!expect(1)) break; mode = p[0]; ack(); break;
+  case 0x0e: if (!expect(1)) break; if ((mode ^ p[0]) & 0x80) spinTimer = 80 * (p[0] & 0x80 ? Tick / 2 : Tick); mode = p[0]; ack(); break;
   case 0x0f: reply(3, {status(), mode, 0, filterFile, filterChannel}); break;
-  case 0x10: if (!haveHeader || seeking) { fail(0x80); break; } reply(3, std::vector<u8>(raw + 12, raw + 20)); break;
+  case 0x10: if (!haveHeader || seeking) { fail(0x80); break; } reply(3, std::vector<u8>(header, header + 8)); break;
   case 0x11: {
     const Track* t = disc ? disc->at(position) : nullptr; if (!t) { fail(0x80); break; }
     u32 rel = position - t->first, abs = position + 150;
@@ -116,8 +146,7 @@ void Cdrom::execute() {
   case 0x13: if (!expect(0)) break; if (!disc) { fail(0x80); break; } reply(3, {status(), 1, bcd((u32)disc->tracks.size())}); break;
   case 0x14: { if (!expect(1)) break; if (!disc) { fail(0x80); break; } u32 n = fromBcd(p[0]); if (!validBcd(p[0]) || n > disc->tracks.size()) { fail(0x10); break; }
     u32 a = (n ? disc->tracks[n - 1].first : disc->end) + 150; reply(3, {status(), bcd(a / 4500), bcd(a / 75 % 60)}); break; }
-  case 0x15: case 0x16: if (!disc) { fail(0x80); break; } ack(); reading = playing = false; seeking = true;
-    { u32 far = position > target ? position - target : target - position; later(Second / 100 + s32(std::min<u64>(u64(far) * 40, Second / 2))); position = target; targetSet = false; } break;
+  case 0x15: case 0x16: if (!disc) { fail(0x80); break; } ack(); reading = playing = false; later(seek()); break;
   case 0x19:
     if (p.empty()) { fail(0x20); break; }
     if (p[0] == 0x20) reply(3, {0x95, 0x05, 0x16, 0xc1}); else if (p[0] == 0x04) ack(); else if (p[0] == 0x05) reply(3, {0, 0}); else fail(0x10);
@@ -154,15 +183,46 @@ void Cdrom::nextSector() {
     if (mode & 4 && (lba % 10) == 0) { u32 rel = lba - t->first, a = lba + 150; bool r = lba / 10 & 1; u32 m = r ? rel : a; reply(1, {status(), bcd(u32(t - disc->tracks.data()) + 1), 1, bcd(m / 4500), u8(bcd(m / 75 % 60) | (r ? 0x80 : 0)), bcd(m % 75), 0, 0}); }
     return;
   }
-  bool xa = !t->audio && s[15] == 2 && (s[18] & 0x44) == 0x44;
-  if (mode & 0x40 && xa) { if (!(mode & 8) || (s[16] == filterFile && s[17] == filterChannel)) unsupportedAudio = true; return; }
-  memcpy(raw, s, 2352); haveHeader = true; readyFrom = mode & 0x20 ? 12 : 24; readySize = mode & 0x20 ? 2340 : 2048;
+  memcpy(header, s + 12, 8); haveHeader = true;
+  if (!t->audio && s[15] == 2 && (s[18] & 0x44) == 0x44) {        // real-time audio goes to the sound chip, not to the program
+    if (mode & 8 && (s[16] != filterFile || s[17] != filterChannel)) return;
+    if (mode & 0x40) xaSector(s);
+    if (mode & 0x48) return;
+  }
+  memcpy(raw, s, 2352); readyFrom = mode & 0x20 ? 12 : 24; readySize = mode & 0x20 ? 2340 : 2048;
   reply(1, {status()});
+}
+
+void Cdrom::xaSector(const u8* s) {
+  static constexpr s32 Positive[] = {0, 60, 115, 98}, Negative[] = {0, 0, -52, -55};
+  // Without a filter the first file and channel found are followed.
+  if (!xa.locked) { if (s[17] == 0xff && !(mode & 8 && filterChannel == 0xff)) return; xa.locked = true; xa.file = s[16]; xa.channel = s[17]; }
+  else if (xa.file != s[16] || xa.channel != s[17]) return;
+  if (s[18] & 0x80) xa.locked = false;
+  bool stereo = s[19] & 1, slow = s[19] & 4, wide = s[19] & 16; u32 units = wide ? 4 : 8; s16 pcm[8][28];
+  auto play = [&](s16 l, s16 r) {
+    if (muted || xa.silent) l = r = 0;
+    xa.ring[0][xa.at & 31] = l; xa.ring[1][xa.at & 31] = r; xa.at++; if (--xa.phase) return;
+    xa.phase = 6; if (samples.size() >= 44100) return;
+    for (int n = 0; n < 7; n++) for (auto& ring : xa.ring) { s32 sum = 0; for (u32 i = 0; i < 29; i++) sum += ring[(xa.at - 1 - i) & 31] * Resample[i][n] >> 15; samples.push_back(clamp16(sum)); }
+  };
+  for (int group = 0; group < 18; group++) {
+    const u8* g = s + 24 + group * 128;
+    for (u32 u = 0; u < units; u++) {
+      u8 h = g[4 + u]; u32 shift = (h & 15) > 12 ? 9 : h & 15, filter = h >> 4 & 3; s32* last = xa.last[stereo ? u & 1 : 0];
+      for (int i = 0; i < 28; i++) {
+        const u8* w = g + 16 + i * 4; s32 v = wide ? s16(w[u] << 8) : s16((w[u / 2] >> (u & 1) * 4 & 15) << 12);
+        v = clamp16((v >> shift) + (last[0] * Positive[filter] + last[1] * Negative[filter] + 32) / 64); last[1] = last[0]; last[0] = v; pcm[u][i] = (s16)v;
+      }
+    }
+    for (u32 u = 0; u < units; u += stereo ? 2 : 1) for (int i = 0; i < 28; i++) for (int twice = 0; twice <= slow; twice++) play(pcm[u][i], pcm[stereo ? u + 1 : u][i]);
+  }
 }
 
 void Cdrom::advance(u32 cycles) {
   auto due = [&](s32& t) { if (t <= 0) return false; t -= (s32)cycles; return t <= 0; };
   if (due(commandTimer)) { if (flag) commandTimer = 1; else execute(); }
+  if (spinTimer > 0) spinTimer -= (s32)cycles;
   if (due(secondTimer)) finish();
   if (reading && due(sectorTimer)) { sectorTimer += Second / (mode & 0x80 && !playing ? 150 : 75); nextSector(); }
 }
@@ -195,7 +255,7 @@ u8 MemoryCard::exchange(u32 n, u8 in, bool& ack) {
   if (n == 135) return 0x5c;
   if (n == 136) return 0x5d;
   ack = false; if (!valid) return 0xff; if (!good) { flags |= 4; return 'N'; }
-  flags &= ~0x0c; memcpy(&data[sector * 128], pending, 128); dirty = true; return 'G';
+  flags &= ~0x0c; writes++; if (memcmp(&data[sector * 128], pending, 128)) { memcpy(&data[sector * 128], pending, 128); dirty = true; } return 'G';
 }
 
 u8 Serial::exchange(u8 in, bool& more) {
@@ -223,7 +283,7 @@ void Serial::write(u32 reg, u32 v) {
   case 0: if ((control & 3) == 3) { tx = (u8)v; transferTimer = std::max(1, baud * 8); } break;
   case 8: mode = (u16)v; break;
   case 10:
-    if (v & 0x40) { mode = 0; v = 0; full = irq = ack = false; transferTimer = ackTimer = 0; step = 0; }
+    if (v & 0x40) { mode = 0; v = 0; full = irq = ack = false; transferTimer = ackTimer = ackPulse = 0; step = 0; }
     if (v & 0x10) irq = false;
     if (!(v & 2) || (v ^ control) & 0x2000) { step = 0; device = 0; ack = false; ackTimer = 0; }
     control = v & ~0x50; break;
@@ -231,6 +291,7 @@ void Serial::write(u32 reg, u32 v) {
   }
 }
 void Serial::advance(u32 cycles) {
-  if (ackTimer > 0 && (ackTimer -= (s32)cycles) <= 0) { ack = true; if (control & 0x1000 && !irq) { irq = true; irqEdge = true; } }
+  if (ackPulse > 0 && (ackPulse -= (s32)cycles) <= 0) ack = false;
+  if (ackTimer > 0 && (ackTimer -= (s32)cycles) <= 0) { ack = true; ackPulse = 68; if (control & 0x1000 && !irq) { irq = true; irqEdge = true; } }
   if (transferTimer > 0 && (transferTimer -= (s32)cycles) <= 0) { bool more; ack = false; rx = exchange(tx, more); full = true; if (more) ackTimer = device == 0x81 ? 170 : 338; }
 }
