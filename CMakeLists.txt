@@ -35,6 +35,7 @@ if(PS1_SESSION)
   set(SDL_SHARED OFF)
   set(SDL_STATIC ON)
   set(SDL_TEST_LIBRARY OFF)
+  set(SDL_X11_XTEST OFF)   # simulated input, not used: one Linux package less
   FetchContent_Declare(sdl3 URL ${sdl_url} URL_HASH SHA256=${sdl_sha} EXCLUDE_FROM_ALL)
   FetchContent_MakeAvailable(sdl3)
   add_executable(ps1-session src/host/window.cpp src/host/enhanced.cpp)

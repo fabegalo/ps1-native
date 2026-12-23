@@ -2,6 +2,14 @@
 
 The initial Windows host inspection identified Stuart Little 2 (US) and Tetris Plus (US) from original Mode 2 CUE/BIN images. The second disc has 51 audio tracks and a volume descriptor spanning the disc. The inspector bounds file reads to the data track. A PS2 image with BOOT2 was rejected.
 
+## Linux · 2026-12-23
+
+- The session, the launcher and the enhanced picture build and pass every test on Ubuntu 26.04 x64 (in WSL) with its own clang 21.
+- In the launcher there, the folder of Crash Bandicoot was added, the firmware and the game were prepared from nothing in about a minute and a half, and the game opened with the enhanced picture for 1,500 frames.
+- 47 original frames of Crash Bandicoot, up to its first level, were identical on Linux and Windows.
+- Fidelity kept the console's pace, with one sound gap at the start. That system has only a software Vulkan driver, and Enhanced at 4 times was too slow on it: 55 sound gaps. A graphics card on Linux has not been tried.
+- Preparation needed LLVM's linker, which Linux packs separately. It now uses the system's linker when that one is missing.
+
 ## Enhanced picture · 2026-12-22
 
 - Resolution of 2, 4 or 8 times, 24-bit colour, steady shapes and straight textures, chosen in the launcher. Tried on Windows x64 with one NVIDIA card, on Direct3D 12 and Vulkan. The Metal shaders were never compiled.
@@ -14,7 +22,7 @@ The initial Windows host inspection identified Stuart Little 2 (US) and Tetris P
 
 ## Launcher · 2026-12-22
 
-- `build/ps1-launcher` lists firmware, games with all their discs and memory card saves, prepares with real progress, and starts the console with or without a disc, or in the original menu with the lid open. Tried on Windows x64 only.
+- `build/ps1-launcher` lists firmware, games with all their discs and memory card saves, prepares with real progress, and starts the console with or without a disc, or in the original menu with the lid open. Tried on Windows x64 and Linux x64.
 - Its own buttons were pressed by script. Firmware 4.1 A was prepared from nothing after a cancelled attempt, Crash Bandicoot was prepared on it and played for 900 frames, and Tetris Plus opened in the original menu from a folder outside the project. In a real window with the sound muted, Tetris Plus and then the console ran 480 frames each. The console run had no sound gaps.
 - A preparation started by the launcher hung on Windows because its child processes shared the pipe it was waiting on. They now get an empty input.
 - The check run now presses Start and Circle after 3,000 frames and ends at 5,400. All four games reach a title or menu screen without code missing.

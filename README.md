@@ -1,12 +1,18 @@
 # ps1-native
 
-A PlayStation project for native, offline recompilation. **The original console menu runs, and four games start from it: Crash Bandicoot, Tetris Plus, Stuart Little 2 and Driver 2.** Only their first parts have been tried, as [the status page](STATUS.md) lists. Everything has been played on Windows x64 only. The console core also builds and passes its tests on Linux x64, Linux ARM64 and macOS, but the window has not been tried there.
+A PlayStation project for native, offline recompilation. **The original console menu runs, and four games start from it: Crash Bandicoot, Tetris Plus, Stuart Little 2 and Driver 2.** Only their first parts have been tried, as [the status page](STATUS.md) lists. They have been played on Windows x64. On Linux x64 only the start of Crash Bandicoot has been tried, from the launcher. The console core also builds and passes its tests on Linux ARM64 and macOS.
 
 You provide your own console firmware and games. Nothing from them is included or uploaded.
 
 ## Run
 
 You need Python 3.10 or later, CMake 3.25, Ninja and LLVM 23.1.7. Put `clang++` on `PATH` or set `PS1_NATIVE_CLANG` to it. On Windows, `python scripts/toolchain.py` downloads that LLVM (900 MB) into `.local/toolchains/llvm-23.1.7/bin`, and you also need the Visual Studio C++ build tools.
+
+On Ubuntu or Debian, the window and the sound need these packages:
+
+```
+sudo apt install pkg-config libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxfixes-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+```
 
 1. Copy your 512 KiB firmware image into **bios/**.
 2. Build the programs once:

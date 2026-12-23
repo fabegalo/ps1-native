@@ -12,7 +12,7 @@ int main(int argc, char** argv) {
   std::string driver = argc > 1 ? argv[1] : "", error; u32 rounds = argc > 2 ? (u32)atoi(argv[2]) : 60, scale = argc > 3 ? (u32)atoi(argv[3]) : 2, bad = 0; std::string what;
   Gpu gpu; auto e = Enhanced::create(gpu, nullptr, scale, driver, error); if (!e) { printf("skipped: %s\n", error.c_str()); return 77; }
   for (u32 round = 0; round < rounds; round++) {
-    std::mt19937 random(round); auto r = [&](u32 n) { return u32(random() % n); }; char log[256]; std::vector<std::string> done;
+    std::mt19937 engine(round); auto random = [&] { return u32(engine()); }; auto r = [&](u32 n) { return random() % n; }; char log[256]; std::vector<std::string> done;
     auto send = [&](std::initializer_list<u32> words) { std::string s; for (u32 w : words) { gpu.gp0(w); snprintf(log, sizeof log, "%08x ", w); s += log; } done.push_back(s); };
     auto upload = [&](u32 x, u32 y, u32 w, u32 h) { send({0xa0000000, x | y << 16, w | h << 16}); u32 a = random(); for (u32 i = 0; i < (w * h + 1) / 2; i++) { a = a * 69069 + 12345; u32 v = a ^ a >> 13; gpu.gp0(r(8) ? v : v & 0xffff0000); } };
     // One kind of state a round, so that a failure names its cause.

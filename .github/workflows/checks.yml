@@ -30,6 +30,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install ninja
+      - if: runner.os == 'Linux'
+        # Window and sound for SDL, and a software Vulkan driver for the test of the enhanced picture.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxfixes-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libvulkan1 mesa-vulkan-drivers
       - if: runner.os == 'Windows'
         uses: actions/cache@v4
         with:
@@ -42,7 +47,15 @@ jobs:
           bin="$(python -c "import json,pathlib;v=json.load(open('deps.lock.json'))['llvm']['version'];print(pathlib.Path('.local/toolchains',f'llvm-{v}','bin').resolve())")"
           echo "$bin" >> "$GITHUB_PATH"
           echo "PS1_NATIVE_CLANG=$bin\\clang++.exe" >> "$GITHUB_ENV"
-      - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DPS1_SESSION=OFF
+      - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
       - run: python tests/fuzz_blocks.py 1 500
+      # Opens the launcher without a screen or content, and visits its pages.
+      - shell: bash
+        env:
+          SDL_VIDEO_DRIVER: dummy
+          SDL_RENDER_DRIVER: software
+        run: |
+          mkdir -p .local && echo language=en > .local/launcher.txt
+          build/ps1-launcher --root "$PWD" --try "@1,Library,Memory cards,Settings,@1"

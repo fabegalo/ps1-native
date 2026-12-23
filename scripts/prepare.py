@@ -58,6 +58,12 @@ def compiler():
     raise SystemExit(f'LLVM {lock} not found. Set PS1_NATIVE_CLANG to its clang++.')
 
 
+def linker(clang):
+    """Whether to link with LLVM's own linker. Linux often packs it separately; the system's linker does as well there."""
+    if sys.platform != 'linux': return sys.platform == 'win32'
+    return os.path.isabs(subprocess.run([str(clang), '-print-prog-name=ld.lld'], capture_output=True, text=True).stdout.strip())
+
+
 class Prepared:
     """Blocks of one firmware or disc, their objects and the linked module."""
     def __init__(self, directory, clang, base=None):
@@ -102,7 +108,7 @@ class Prepared:
             f'\nstatic const Block*const groups[]={{{",".join(f"g{i}" for i in names)}}};static const u32 sizes[]={{{",".join(str(len(g)) for g in self.groups)}}};\n'
             f'extern "C" {export} const Module ps1_module;extern "C" const Module ps1_module={{ModuleAbi,sizeof(Core),groups,sizes,{n}}};\n')
         self.run(*FLAGS, '-I', RUNTIME, '-shared', table, *(self.dir/f'g{i}.o' for i in names),
-                 *(['-fuse-ld=lld'] if sys.platform != 'darwin' else []), '-o', self.module)
+                 *(['-fuse-ld=lld'] if linker(self.clang) else []), '-o', self.module)
         self.save()
 
     def save(self): (self.dir/'blocks.json').write_text(json.dumps(dict(format=FORMAT, key=self.key, scan=self.scan, groups=self.groups), separators=(',', ':')))
