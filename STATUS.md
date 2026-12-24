@@ -7,6 +7,7 @@ The initial Windows host inspection identified Stuart Little 2 (US) and Tetris P
 - A package holds the programs, Python and, on Windows and Linux, the compiler. GitHub builds each one, extracts it to a folder with spaces, an accent and Japanese letters, and uses the launcher to add a small test firmware, prepare it and turn it on. The picture had the expected colour.
 - This passed on a bare Windows Server 2022 without Python, a compiler or Microsoft's C++ runtime, and on a bare Debian 12 on x64 and ARM64, all without network.
 - On Windows 11 x64, firmware 3.0 A was prepared in 20 s and Crash Bandicoot in 46 s from the launcher of the package, in such a folder and with none of the computer's tools reachable. The game then ran 1,900 frames with the enhanced picture.
+- On Ubuntu 26.04 x64 (in WSL), the package took 25 s and 28 s for the same preparations. The game ran 1,200 frames from the launcher, and 2,600 frames gave the same counts as on Windows.
 - Generated code no longer uses the system's headers or libraries. Three runs of 2,600 frames of Crash Bandicoot with it and three without gave the same counts, and took 2.59 to 2.64 ms and 2.58 to 2.70 ms a frame.
 - The programs are not signed. In a new Windows Sandbox, an application control policy of Windows refused to start them. That protection was not turned off.
 
