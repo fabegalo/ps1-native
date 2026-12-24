@@ -1,7 +1,7 @@
 """List the console's content for the launcher, one item per line with tab-separated fields: firmware, games, memory cards and what is prepared."""
 import argparse, os, pathlib, re, sys, unicodedata
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from prepare import EXE, PROGRAMS, ROOT, compiler, disc_id, firmware_id, ready
+from prepare import EXE, PROGRAMS, ROOT, compiler, disc_id, firmware_id, patiently, ready
 from ps1 import inspect
 from tracks import disc_set, tracks
 
@@ -102,7 +102,7 @@ def add(path):
     save(added() + fresh); return f'added\t{len(fresh)}'
 
 
-def save(paths): LIST.parent.mkdir(exist_ok=True); part = LIST.with_suffix('.part'); part.write_text(''.join(f'{p}\n' for p in paths), encoding='utf-8'); os.replace(part, LIST)
+def save(paths): LIST.parent.mkdir(exist_ok=True); part = LIST.with_suffix('.part'); part.write_text(''.join(f'{p}\n' for p in paths), encoding='utf-8'); patiently(os.replace, part, LIST)
 
 
 def main():

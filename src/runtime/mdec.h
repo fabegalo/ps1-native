@@ -1,5 +1,6 @@
 #pragma once
 #include "guest.h"
+#include <stddef.h>
 #include <deque>
 #include <vector>
 

@@ -3,6 +3,7 @@
 // itself reaches the GPU unchanged: that value finds the exact position again. Nothing the game reads changes.
 #pragma once
 #include "guest.h"
+#include <stddef.h>
 #include <vector>
 
 struct Precise {

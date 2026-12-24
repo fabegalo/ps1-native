@@ -23,6 +23,14 @@ tell = lambda stage, done=0, total=0: None      # progress, for the launcher
 KERNEL = 0x10000                        # RAM kept by the firmware; what games change there is much the same in all of them
 
 
+def patiently(action, *arguments):
+    """An antivirus can hold a new file for a moment on Windows, so a refused change is tried again for a few seconds."""
+    for wait in (.05, .1, .2, .4, .8, 1.6, 3.2):
+        try: return action(*arguments)
+        except PermissionError: time.sleep(wait)
+    return action(*arguments)
+
+
 def run(arguments, check=False, **options):
     process = subprocess.Popen([str(a) for a in arguments], stdin=subprocess.DEVNULL, **options); children.add(process)
     try: out, errors = process.communicate(timeout=600)
@@ -105,7 +113,7 @@ class Prepared:
                 table.append(f'{{0x{pc:08x}u,{len(words)},w{i},b{i}}}')
             source.append(f'extern const Block g{g}[];const Block g{g}[]={{{",".join(table)}}};\n')
             path = self.dir/f'g{g}.cpp'; path.write_text(''.join(source))
-            self.run(*FLAGS, '-I', RUNTIME, '-c', path, '-o', path.with_suffix('.o')); path.unlink()
+            self.run(*FLAGS, '-I', RUNTIME, '-c', path, '-o', path.with_suffix('.o')); patiently(path.unlink)
         with cf.ThreadPoolExecutor(WORKERS) as pool:
             tell('translate', 0, len(which))
             for n, _ in enumerate(cf.as_completed([pool.submit(compile_, g) for g in which]), 1): _.result(); tell('translate', n, len(which))
@@ -181,8 +189,8 @@ def keep_picture(directory):
         body = path.read_bytes().split(b' 255\n', 1)[1]; colours = collections.Counter((r >> 4, g >> 4, b >> 4) for r, g, b in zip(body[::21], body[1::21], body[2::21]))
         total = colours.total(); return -sum(n/total*math.log2(n/total) for n in colours.values())
     shots = {p: variety(p) for p in directory.glob('shot-*.ppm')}
-    if shots: os.replace(max(shots, key=shots.get), directory/'picture.ppm')
-    for p in directory.glob('shot-*.ppm'): p.unlink()
+    if shots: patiently(os.replace, max(shots, key=shots.get), directory/'picture.ppm')
+    for p in directory.glob('shot-*.ppm'): patiently(p.unlink)
 
 
 def insert(directory, disc):
