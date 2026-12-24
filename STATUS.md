@@ -2,6 +2,14 @@
 
 The initial Windows host inspection identified Stuart Little 2 (US) and Tetris Plus (US) from original Mode 2 CUE/BIN images. The second disc has 51 audio tracks and a volume descriptor spanning the disc. The inspector bounds file reads to the data track. A PS2 image with BOOT2 was rejected.
 
+## Packages · 2026-12-24
+
+- A package holds the programs, Python and, on Windows and Linux, the compiler. GitHub builds each one, extracts it to a folder with spaces, an accent and Japanese letters, and uses the launcher to add a small test firmware, prepare it and turn it on. The picture had the expected colour.
+- This passed on a bare Windows Server 2022 without Python, a compiler or Microsoft's C++ runtime, and on a bare Debian 12 on x64 and ARM64, all without network.
+- On Windows 11 x64, firmware 3.0 A was prepared in 20 s and Crash Bandicoot in 46 s from the launcher of the package, in such a folder and with none of the computer's tools reachable. The game then ran 1,900 frames with the enhanced picture.
+- Generated code no longer uses the system's headers or libraries. Three runs of 2,600 frames of Crash Bandicoot with it and three without gave the same counts, and took 2.59 to 2.64 ms and 2.58 to 2.70 ms a frame.
+- The programs are not signed. In a new Windows Sandbox, an application control policy of Windows refused to start them. That protection was not turned off.
+
 ## Every firmware in the collection · 2026-12-24
 
 - All 13 firmware images were prepared from nothing and run cold: 1.0, 1.1, 2.1, 2.2, 3.0 and 4.0 J, 2.2, 3.0, 4.1 and 4.5 A, 2.0, 3.0 and 4.1 E. Each shows its boot logo, menu, memory card screen and CD player, seen in pictures. Native code and the test control matched for 1,300 frames in each.

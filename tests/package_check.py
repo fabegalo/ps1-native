@@ -1,6 +1,6 @@
 """Use a package as a new user would: extract it, add a console firmware in the launcher, prepare it and turn it on.
 The firmware is a small program written here, so no original content is needed. Accepts an archive or an extracted folder."""
-import os, pathlib, struct, subprocess, sys, tarfile, tempfile, zipfile
+import os, pathlib, shutil, struct, subprocess, sys, tarfile, tempfile, zipfile
 WINDOWS = sys.platform == 'win32'
 COLOUR = 0x3060c0                                                        # red in the low bits
 
@@ -20,7 +20,7 @@ def main():
     given = pathlib.Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
         t = pathlib.Path(t).resolve()/'Meus jogos é 日本'; t.mkdir()     # a space, an accent and letters of another script
-        if given.is_dir(): folder = given
+        if given.is_dir(): folder = pathlib.Path(shutil.copytree(given, t/given.name, symlinks=True))
         else:
             with (zipfile.ZipFile(given) if given.suffix == '.zip' else tarfile.open(given)) as a: a.extractall(t)
             folder, = t.iterdir()
