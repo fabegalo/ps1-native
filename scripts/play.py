@@ -2,17 +2,16 @@
 import argparse, pathlib, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import prepare as work
-from prepare import ROOT, Prepared, compiler, disc_directory, firmware_id, grow, insert, modules, prepare, ready
+from prepare import EXE, PROGRAMS, ROOT, Prepared, compiler, disc_directory, firmware_id, grow, insert, modules, prepare, ready
 
 # Half of the check is left alone. Then Start skips the opening and Circle leaves questions, to reach the title screen too.
 CHECK = ['--frames', '5400', '--press', ','.join(f'{f}:start,{f+120}:circle' for f in range(3000, 5200, 240))]
-EXE = '.exe' if sys.platform == 'win32' else ''
 
 
 def main():
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument('firmware', type=pathlib.Path); a.add_argument('--disc', type=pathlib.Path, help='CUE sheet to insert before power-on')
-    a.add_argument('--build', type=pathlib.Path, default=ROOT/'build')
+    a.add_argument('--build', type=pathlib.Path, default=PROGRAMS)
     a.add_argument('--prepare', action='store_true', help='prepare everything and leave without opening the window')
     a.add_argument('--launcher', action='store_true', help='print progress, and cancel a preparation when standard input closes')
     a.add_argument('session', nargs='*', help='session arguments after --')

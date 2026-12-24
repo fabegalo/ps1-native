@@ -52,11 +52,17 @@ void App::work(Job next) {
 #else
     names = {"python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3", "python"};
 #endif
+#ifdef _WIN32
+    const std::string own = root + "tools/python/python.exe";
+#else
+    const std::string own = root + "tools/python/bin/python3";
+#endif
+    if (SDL_GetPathInfo(own.c_str(), nullptr)) names.insert(names.begin(), own);      // the one in a package
     if (const char* chosen = std::getenv("PS1_NATIVE_PYTHON")) names.insert(names.begin(), chosen);
   }
   int code = 1;                            // every script ends by stating its result
   for (auto& name : names) {
-    std::vector<const char*> args{name.c_str(), "-u"}; for (auto& a : next.arguments) args.push_back(a.c_str()); args.push_back(nullptr);
+    std::vector<const char*> args{name.c_str(), "-X", "utf8", "-u"}; for (auto& a : next.arguments) args.push_back(a.c_str()); args.push_back(nullptr);
     SDL_PropertiesID p = SDL_CreateProperties(); SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args.data());
     SDL_SetStringProperty(p, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, root.c_str()); SDL_SetBooleanProperty(p, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, SDL_strcmp(SDL_GetPlatform(), "Windows") == 0);   // no console window there
     SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP); SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);

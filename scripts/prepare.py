@@ -9,7 +9,11 @@ from tracks import disc_set, tracks, write
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RUNTIME = ROOT/'src/runtime'
 SUFFIX = {'win32': '.dll', 'darwin': '.dylib'}.get(sys.platform, '.so')
-FLAGS = ['-std=c++20', '-O2', '-fno-strict-aliasing', '-fvisibility=hidden', '-w'] + ([] if sys.platform == 'win32' else ['-fPIC'])
+EXE = '.exe' if sys.platform == 'win32' else ''
+PROGRAMS = ROOT/('bin' if (ROOT/'bin').is_dir() else 'build')      # a package keeps them in bin
+FLAGS = ['-std=c++20', '-O2', '-fno-strict-aliasing', '-fvisibility=hidden', '-w', '-ffreestanding', '-nostdlibinc', '-fno-stack-protector'] + ([] if sys.platform == 'win32' else ['-fPIC'])
+# A module uses nothing of the system, so the bundled compiler is enough. Apple's linker still wants its own library.
+LINK = {'win32': ['-nostdlib', '-Xlinker', '/noentry'], 'darwin': []}.get(sys.platform, ['-nostdlib'])
 CHUNK = 1000
 ROM = 0x1fc00000
 FORMAT = 2                              # blocks at physical addresses
@@ -47,14 +51,17 @@ def built_with():
 
 
 def compiler():
-    """An explicit PS1_NATIVE_CLANG wins; otherwise the pinned LLVM from this checkout, the console's own build or PATH."""
-    exe = 'clang++' + ('.exe' if sys.platform == 'win32' else '')
+    """An explicit PS1_NATIVE_CLANG wins; otherwise the pinned LLVM from the package, this checkout, the console's own build or PATH."""
+    exe = 'clang++' + EXE
     lock = json.loads((ROOT/'deps.lock.json').read_text())['llvm']['version']
     if chosen := os.environ.get('PS1_NATIVE_CLANG'): return pathlib.Path(chosen)
+    if (bundled := ROOT/'tools/llvm/bin'/exe).is_file(): return bundled
     for c in (ROOT/f'.local/toolchains/llvm-{lock}/bin'/exe, built_with(), shutil.which('clang++')):
         if c and pathlib.Path(c).is_file():
             found = subprocess.run([str(c), '--version'], capture_output=True, text=True, check=True).stdout
             if f'version {lock}' in found: return pathlib.Path(c)
+    # LLVM publishes no build for macOS, so Apple's compiler does there. Asking first avoids its installation window.
+    if sys.platform == 'darwin' and not subprocess.run(['xcode-select', '-p'], capture_output=True).returncode: return pathlib.Path('/usr/bin/clang++')
     raise SystemExit(f'LLVM {lock} not found. Set PS1_NATIVE_CLANG to its clang++.')
 
 
@@ -107,7 +114,7 @@ class Prepared:
         table.write_text('#include "guest.h"\n' + ''.join(f'extern const Block g{i}[];' for i in names) +
             f'\nstatic const Block*const groups[]={{{",".join(f"g{i}" for i in names)}}};static const u32 sizes[]={{{",".join(str(len(g)) for g in self.groups)}}};\n'
             f'extern "C" {export} const Module ps1_module;extern "C" const Module ps1_module={{ModuleAbi,sizeof(Core),groups,sizes,{n}}};\n')
-        self.run(*FLAGS, '-I', RUNTIME, '-shared', table, *(self.dir/f'g{i}.o' for i in names),
+        self.run(*FLAGS, '-I', RUNTIME, '-shared', *LINK, table, *(self.dir/f'g{i}.o' for i in names),
                  *(['-fuse-ld=lld'] if linker(self.clang) else []), '-o', self.module)
         self.save()
 
@@ -215,7 +222,7 @@ def prepare(firmware, console, out, arguments, rounds, budget, clang, disc=None)
 
 def main():
     a = argparse.ArgumentParser(description=__doc__)
-    a.add_argument('firmware', type=pathlib.Path); a.add_argument('--console', type=pathlib.Path, default=ROOT/'build'/('ps1-console' + ('.exe' if sys.platform == 'win32' else '')))
+    a.add_argument('firmware', type=pathlib.Path); a.add_argument('--console', type=pathlib.Path, default=PROGRAMS/f'ps1-console{EXE}')
     a.add_argument('--disc', type=pathlib.Path, help='CUE sheet'); a.add_argument('--rounds', type=int, default=40); a.add_argument('--budget', type=float, default=85); a.add_argument('arguments', nargs='*', help='console arguments after --')
     o = a.parse_args(); name = firmware_id(o.firmware)
     sys.exit(prepare(o.firmware, o.console, ROOT/'.local/prepared'/name, o.arguments, o.rounds, o.budget, compiler(), o.disc))

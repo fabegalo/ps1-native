@@ -1,0 +1,75 @@
+name: Packages
+# Builds every package and uses each one as a new user would, on a system without development tools. It publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "Version, such as 0.1.0-alpha.1", required: true, type: string }
+  workflow_call:
+    inputs:
+      version: { required: true, type: string }
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, target: windows-x64 }
+          - { os: ubuntu-22.04, target: linux-x64 }          # an older system, so that newer ones run it too
+          - { os: ubuntu-22.04-arm, target: linux-arm64 }
+          - { os: macos-latest, target: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run: { shell: bash }
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python -m pip install ninja
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxfixes-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+      - if: runner.os != 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: .local/toolchains
+          key: package-llvm-${{ matrix.target }}-${{ hashFiles('deps.lock.json', 'scripts/toolchain.py') }}
+      - if: runner.os != 'macOS'
+        run: |
+          python scripts/toolchain.py
+          python - <<'END' >> "$GITHUB_ENV"
+          import json, pathlib, sys
+          v = json.load(open('deps.lock.json'))['llvm']['version']; exe = '.exe' if sys.platform == 'win32' else ''
+          print('PS1_NATIVE_CLANG=' + pathlib.Path(f'.local/toolchains/llvm-{v}/bin/clang++{exe}').resolve().as_posix())
+          END
+      - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER="${PS1_NATIVE_CLANG:-clang++}"
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+      - run: python scripts/package.py "$VERSION"
+      - if: runner.os == 'macOS'
+        run: env -u PS1_NATIVE_CLANG python tests/package_check.py build/package/*.tar.gz
+      - if: runner.os == 'Linux'
+        name: Use the package on a bare Debian 12, without network
+        run: |
+          docker pull debian:12
+          docker run --rm --network none -v "$PWD:/w:ro" debian:12 sh -ec 'mkdir /t; tar xzf /w/build/package/*.tar.gz -C /t; cp -r /w/tests /tmp/tests; /t/*/tools/python/bin/python3 /tmp/tests/package_check.py /t/ps1-native-*'
+      - if: runner.os == 'Windows'
+        name: Use the package on a bare Windows Server, without network
+        run: |
+          docker pull mcr.microsoft.com/windows/server:ltsc2022
+          mkdir -p clean && python -c "import zipfile,glob; zipfile.ZipFile(glob.glob('build/package/*.zip')[0]).extractall('clean')" && cp tests/package_check.py clean/
+          printf '%s\r\n' '@echo off' 'where clang & where cl & if exist %SystemRoot%\System32\vcruntime140.dll echo vcruntime present' 'for /d %%p in (C:\clean\ps1-native-*) do "%%p\tools\python\python.exe" C:\clean\package_check.py "%%p"' > clean/go.cmd
+          MSYS_NO_PATHCONV=1 docker run --rm --network none -v "$(cygpath -w "$PWD/clean"):C:\\clean" mcr.microsoft.com/windows/server:ltsc2022 cmd /c 'C:\clean\go.cmd'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: |
+            build/package/*.zip
+            build/package/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0

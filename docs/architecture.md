@@ -13,6 +13,8 @@ The PlayStation decompresses and loads programs into RAM while it runs, so an ad
 
 The firmware and each game have separate modules, and the discs of one game share one. A game module holds only the blocks its firmware module lacks. Changes to the kernel are kept with the firmware, because games make much the same ones.
 
+Generated code uses no header or library of the system, so the compiler and linker alone can prepare a game.
+
 There is no interpreter in the console or the session. Code that was not prepared stops the run with its address and a RAM snapshot for the next preparation.
 
 ## Pieces
@@ -28,6 +30,7 @@ There is no interpreter in the console or the session. Code that was not prepare
 | `src/host/window.cpp` | Session with picture, sound and controls, through SDL 3 |
 | `src/host/enhanced.*`, `src/host/shaders` | Enhanced picture, through the graphics interface of SDL 3 |
 | `src/runtime/precise.h` | Exact vertex positions for the enhanced picture |
+| `scripts/package.py` | Packs a build with its own Python and compiler. `tests/package_check.py` then uses it as a new user would, on systems without development tools. |
 | `tests/native/control.h` | Independent interpreter used only to check the translator |
 
 ## Original and enhanced picture

@@ -4,9 +4,29 @@ A PlayStation project for native, offline recompilation. **The original console 
 
 You provide your own console firmware and games. Nothing from them is included or uploaded.
 
-## Run
+## Install
 
-You need Python 3.10 or later, CMake 3.25, Ninja and LLVM 23.1.7. Put `clang++` on `PATH` or set `PS1_NATIVE_CLANG` to it. On Windows, `python scripts/toolchain.py` downloads that LLVM (900 MB) into `.local/toolchains/llvm-23.1.7/bin`, and you also need the Visual Studio C++ build tools.
+Download the file for your system from [Releases](https://github.com/fabegalo/ps1-native/releases) and extract all of it to a folder of your own.
+
+| System | File |
+| --- | --- |
+| Windows 10 or 11, x64 | `windows-x64.zip` |
+| Linux x64 or ARM64, glibc 2.35 or later | `linux-x64.tar.gz`, `linux-arm64.tar.gz` |
+| macOS 13.3 or later, Apple silicon | `macos-arm64.tar.gz` |
+
+1. Open `ps1-native` in that folder.
+2. Choose **Add BIOS** and pick the original firmware of your console, a 512 KiB file. Then **Prepare the console**, which takes about a minute, once.
+3. Choose **Add game** and pick its CUE sheet, or drop the folder of the game on the window. **Prepare** it once, which takes one to two minutes, then **Play**.
+
+Nothing else has to be installed on Windows and Linux, and no internet is used: the package brings its own Python and compiler. The launcher speaks Portuguese and English, and also shows the saves on the memory cards. Your files stay where they are.
+
+- **Windows:** the programs are not signed. SmartScreen may ask before the first start. Windows 11 computers with Smart App Control turned on block them, with no way to allow a single program.
+- **macOS:** the programs are not notarized, so run `xattr -dr com.apple.quarantine` followed by the folder once. The preparation uses Apple's Command Line Tools; `xcode-select --install` installs them.
+- **New version:** extract it over the old folder, or move `.local` (saves and preparations), `bios` and `games` to the new one. Games may be prepared again once.
+
+## Build from source
+
+You need Python 3.12 or later, CMake 3.25, Ninja and LLVM 23.1.7. `python scripts/toolchain.py` downloads that LLVM into `.local/toolchains/llvm-23.1.7/bin` on Windows (900 MB, and you also need the Visual Studio C++ build tools) and on Linux (1.9 GB). Set `PS1_NATIVE_CLANG` to its `clang++`. On macOS, Apple's own compiler does.
 
 On Ubuntu or Debian, the window and the sound need these packages:
 
@@ -14,17 +34,14 @@ On Ubuntu or Debian, the window and the sound need these packages:
 sudo apt install pkg-config libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxfixes-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
 ```
 
-1. Copy your 512 KiB firmware image into **bios/**.
-2. Build the programs once:
+```
+cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
+cmake --build build
+```
 
-   ```
-   cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
-   cmake --build build
-   ```
+Then open `build/ps1-launcher`. It lists the firmware in **bios/** and the games in **games/**, and anything you add. It looks for Python on `PATH`, or uses the one in `PS1_NATIVE_PYTHON`.
 
-3. Open the launcher, `build/ps1-launcher`. It lists the firmware in **bios/** and the games in **games/**, prepares them and starts them, either directly or in the original menu. You can also drop a CUE sheet, a firmware image or a folder on its window. Files stay where they are. It also shows the saves on the memory cards. It speaks Portuguese and English.
-
-The launcher needs Python too. It looks for it on `PATH`, or uses the one in `PS1_NATIVE_PYTHON`.
+`python scripts/package.py 0.1.0` packs the build as in the releases, and `python tests/package_check.py <archive>` uses that package as a new user would.
 
 ### Without the launcher
 

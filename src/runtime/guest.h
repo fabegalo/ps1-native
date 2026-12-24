@@ -1,7 +1,6 @@
 // The only header translated code sees. Keep it small: it is parsed by every generated file.
 #pragma once
-#include <cstdint>
-#include <cstring>
+#include <stdint.h>                     // from the compiler itself: preparing needs no system headers or libraries
 using u8 = uint8_t; using u16 = uint16_t; using u32 = uint32_t; using u64 = uint64_t;
 using s8 = int8_t; using s16 = int16_t; using s32 = int32_t; using s64 = int64_t;
 
@@ -43,7 +42,7 @@ struct Module { u32 abi, coreSize; const Block* const* groups; const u32* sizes;
 
 template<class T> inline u32 rd(Core& c, u32 a) {
   u32 p = a & 0x1fffffff;
-  if (p < 0x800000) [[likely]] { T v; memcpy(&v, c.ram + (p & (RamSize - 1)), sizeof v); return v; }
+  if (p < 0x800000) [[likely]] { T v; __builtin_memcpy(&v, c.ram + (p & (RamSize - 1)), sizeof v); return v; }
   return c.host->read(c, a, sizeof(T));
 }
 template<class T> inline void wr(Core& c, u32 a, u32 value) {
@@ -51,7 +50,7 @@ template<class T> inline void wr(Core& c, u32 a, u32 value) {
   if (p < 0x800000 && !(c.sr & 0x10000)) [[likely]] {
     p &= RamSize - 1;
     if (c.codePages[p >> 8]) [[unlikely]] c.host->invalidate(c, p >> 8);
-    T v = (T)value; memcpy(c.ram + p, &v, sizeof v); return;
+    T v = (T)value; __builtin_memcpy(c.ram + p, &v, sizeof v); return;
   }
   c.host->write(c, a, value, sizeof(T));
 }

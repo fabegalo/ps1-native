@@ -2,6 +2,13 @@
 
 The initial Windows host inspection identified Stuart Little 2 (US) and Tetris Plus (US) from original Mode 2 CUE/BIN images. The second disc has 51 audio tracks and a volume descriptor spanning the disc. The inspector bounds file reads to the data track. A PS2 image with BOOT2 was rejected.
 
+## Every firmware in the collection · 2026-12-24
+
+- All 13 firmware images were prepared from nothing and run cold: 1.0, 1.1, 2.1, 2.2, 3.0 and 4.0 J, 2.2, 3.0, 4.1 and 4.5 A, 2.0, 3.0 and 4.1 E. Each shows its boot logo, menu, memory card screen and CD player, seen in pictures. Native code and the test control matched for 1,300 frames in each.
+- Crash Bandicoot (US) starts and reaches its first level's map on the four US and three European ones and on 1.0 J. Native code and the control matched for 2,600 frames in all 13.
+- Firmware 1.1 J and later Japanese ones stay in their menu with it. They check the license text of the disc themselves: with only that text changed on a small test disc, they go on to its files.
+- The disc drive accepts discs of every region, unlike the original one. No European or Japanese game was tried, and saving, sound and the window were not checked on the other firmwares.
+
 ## Tube television · 2026-12-24
 
 - Off, composite cable or RGB cable, on Fidelity or Enhanced, chosen in the launcher or with F7. Tried on Windows x64 with one NVIDIA card, on Direct3D 12 and Vulkan.
@@ -20,7 +27,7 @@ The initial Windows host inspection identified Stuart Little 2 (US) and Tetris P
 
 ## Enhanced picture · 2026-12-22
 
-- Resolution of 2, 4 or 8 times, 24-bit colour, steady shapes and straight textures, chosen in the launcher. Tried on Windows x64 with one NVIDIA card, on Direct3D 12 and Vulkan. On macOS it builds, but the test with random commands does not pass yet on GitHub's machines, and no game has been tried there.
+- Resolution of 2, 4 or 8 times, 24-bit colour, steady shapes and straight textures, chosen in the launcher. Tried on Windows x64 with one NVIDIA card, on Direct3D 12 and Vulkan. The test with random commands also passes on GitHub's machines with Linux and macOS (Metal), where no game has been tried with it.
 - The game is not affected: 147 original frames of Crash Bandicoot, Stuart Little 2 and Driver 2 were identical with and without it, and so were the memory cards. Fidelity itself gave the same 169 frames as the version before.
 - Random rectangles, mirrored textures, fills, copies and transfers, with every blending, mask and texture window setting, agree with the original GPU over all of video memory at 1, 2, 3, 4 and 8 times. Slanted shapes, shading and lines were compared by eye in the games only.
 - Exact positions were found for all corners of 99.8 % of the polygons in Crash Bandicoot, 92 % in Stuart Little 2 and 92 % in Driver 2.

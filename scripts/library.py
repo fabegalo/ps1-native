@@ -1,7 +1,7 @@
 """List the console's content for the launcher, one item per line with tab-separated fields: firmware, games, memory cards and what is prepared."""
 import argparse, os, pathlib, re, sys, unicodedata
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from prepare import ROOT, compiler, disc_id, firmware_id, ready
+from prepare import EXE, PROGRAMS, ROOT, compiler, disc_id, firmware_id, ready
 from ps1 import inspect
 from tracks import disc_set, tracks
 
@@ -62,8 +62,8 @@ def show(*fields): print('\t'.join(re.sub(r'[\t\r\n]', ' ', str(f)) for f in fie
 
 
 def listing():
-    show('ps1-native', 1); extra = added(); exe = '.exe' if sys.platform == 'win32' else ''
-    show('built', int((ROOT/f'build/ps1-session{exe}').exists() and (ROOT/f'build/ps1-console{exe}').exists()))
+    show('ps1-native', 1); extra = added()
+    show('built', int((PROGRAMS/f'ps1-session{EXE}').exists() and (PROGRAMS/f'ps1-console{EXE}').exists()))
     try: show('compiler', compiler())
     except SystemExit: show('compiler', '')
     images, seen = [], set()

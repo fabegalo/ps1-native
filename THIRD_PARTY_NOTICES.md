@@ -29,3 +29,10 @@ The launcher links [Dear ImGui](https://github.com/ocornut/imgui) 1.92.5 (MIT, C
 ## SDL
 
 The windowed session links [SDL 3](https://github.com/libsdl-org/SDL) statically under the Zlib licence. The exact source is pinned in `deps.lock.json` and its `LICENSE.txt` must accompany binary packages.
+
+## Tools in packages
+
+Release packages include parts of these unmodified programs, at the versions in `deps.lock.json`, to prepare content on the user's computer:
+
+- [LLVM](https://llvm.org) `clang` and `lld` with the compiler's own headers, on Windows and Linux (Apache License 2.0 with LLVM exceptions, `licenses/llvm.txt`).
+- [Python](https://www.python.org), from python.org on Windows and from [python-build-standalone](https://github.com/astral-sh/python-build-standalone) elsewhere (PSF License 2.0, `licenses/python.txt`).

@@ -1,5 +1,6 @@
 // Written from the "Macroblock Decoder" chapter of psx-spx.
 #include "mdec.h"
+#include <cstring>
 #include <algorithm>
 
 namespace {

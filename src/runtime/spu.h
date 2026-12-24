@@ -1,5 +1,6 @@
 #pragma once
 #include "guest.h"
+#include <cstring>
 #include <vector>
 
 struct Spu {

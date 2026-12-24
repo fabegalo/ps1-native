@@ -5,6 +5,7 @@
 #include "guest.h"
 #include "mdec.h"
 #include "spu.h"
+#include <cstring>
 #include <memory>
 #include <string>
 #include <unordered_map>
