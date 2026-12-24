@@ -8,6 +8,7 @@
 
 int main(int argc, char** argv) {
   SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
+  if (!SDL_Init(SDL_INIT_VIDEO)) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");      // a machine without a screen
   if (!SDL_Init(SDL_INIT_VIDEO)) { printf("skipped: %s\n", SDL_GetError()); return 77; }
   std::string driver = argc > 1 ? argv[1] : "", error; u32 rounds = argc > 2 ? (u32)atoi(argv[2]) : 60, scale = argc > 3 ? (u32)atoi(argv[3]) : 2, bad = 0; std::string what;
   Gpu gpu; auto e = Enhanced::create(gpu, nullptr, scale, driver, error); if (!e) { printf("skipped: %s\n", error.c_str()); return 77; }

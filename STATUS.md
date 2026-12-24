@@ -12,7 +12,7 @@ The initial Windows host inspection identified Stuart Little 2 (US) and Tetris P
 
 ## Enhanced picture · 2026-12-22
 
-- Resolution of 2, 4 or 8 times, 24-bit colour, steady shapes and straight textures, chosen in the launcher. Tried on Windows x64 with one NVIDIA card, on Direct3D 12 and Vulkan. The Metal shaders were never compiled.
+- Resolution of 2, 4 or 8 times, 24-bit colour, steady shapes and straight textures, chosen in the launcher. Tried on Windows x64 with one NVIDIA card, on Direct3D 12 and Vulkan. On macOS only the test with random commands runs, on GitHub's machines; no game has been tried there.
 - The game is not affected: 147 original frames of Crash Bandicoot, Stuart Little 2 and Driver 2 were identical with and without it, and so were the memory cards. Fidelity itself gave the same 169 frames as the version before.
 - Random rectangles, mirrored textures, fills, copies and transfers, with every blending, mask and texture window setting, agree with the original GPU over all of video memory at 1, 2, 3, 4 and 8 times. Slanted shapes, shading and lines were compared by eye in the games only.
 - Exact positions were found for all corners of 99.8 % of the polygons in Crash Bandicoot, 92 % in Stuart Little 2 and 92 % in Driver 2.

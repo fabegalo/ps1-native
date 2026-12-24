@@ -50,6 +50,9 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
+      # These systems have a graphics driver, so here the test may not be skipped.
+      - if: runner.os != 'Windows'
+        run: build/test-enhanced
       - run: python tests/fuzz_blocks.py 1 500
       # Opens the launcher without a screen or content, and visits its pages.
       - shell: bash

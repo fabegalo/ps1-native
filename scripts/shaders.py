@@ -24,7 +24,7 @@ def main():
             run(tool('glslc'), '-O', '--target-env=vulkan1.0', HERE/name, '-o', spv); run(tool('spirv-val'), '--target-env', 'vulkan1.0', spv)
             run(tool('spirv-cross'), '--hlsl', '--shader-model', '51', spv, '--output', hlsl)
             run(tool('fxc'), '/nologo', '/O3', '/Qstrip_debug', '/T', f'{stage}_5_1', '/E', 'main', '/Fo', dxbc, hlsl)
-            run(tool('spirv-cross'), '--msl', '--msl-version', '20100', spv, '--output', msl)
+            run(tool('spirv-cross'), '--msl', '--msl-version', '20100', '--msl-decoration-binding', spv, '--output', msl)
             for file in (spv, dxbc, msl):
                 data = file.read_bytes().replace(b'\r\n', b'\n') if file == msl else file.read_bytes()
                 out.append(f'constexpr unsigned char {name.replace(".", "_")}_{file.suffix[1:]}[] = {{')
