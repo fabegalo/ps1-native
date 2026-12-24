@@ -42,10 +42,12 @@ private:
   SDL_GPUBuffer* points = nullptr; SDL_GPUTransferBuffer *pointsOut = nullptr, *pixelsOut = nullptr; u32 pointsSize = 0, pointsOutSize = 0, pixelsOutSize = 0;
   std::vector<Point> list; std::vector<u16> pixels; std::vector<Upload> uploads; std::vector<Area> copies; std::vector<Batch> batch; std::vector<Step> step;
   Tiles dirty, sampled{}, painted{}; u32 number = 0x00800000; bool fresh = true;
+  bool padded = true;                                                // Direct3D copies aligned rows without a detour; SDL ignores pixels_per_row on Metal and needs them packed
 
   Enhanced(Gpu& g, SDL_Window* w, u32 s) : gpu(g), window(w), scale(s) { for (u64& t : dirty) t = ~u64(0); }
   bool start(const std::string& driver, std::string& error);
   void newStep();
+  u32 rowLength(u32 w) const { return padded ? (w + 127) & ~127u : w; }
   void sample(u32 x, u32 y, u32 w, u32 h);
   void sampleTexture(const Draw&, u32 u0, u32 v0, u32 u1, u32 v1);
   bool touch(const SDL_Rect& box);

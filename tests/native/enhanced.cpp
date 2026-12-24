@@ -66,7 +66,7 @@ int main(int argc, char** argv) {
       }
       case 4: send({0x02000000 | color, (x & 0x3f0) | y << 16, w | h << 16}); break;
       case 5: { send({0x80000000, r(1024) | r(512) << 16, x | y << 16, w | h << 16}); break; }
-      case 6: upload(r(1024), r(512), 1 + r(80), 1 + r(60)); break;
+      case 6: { u32 to[] = {r(1024), r(512), 1 + r(80), 1 + r(60)}; upload(to[0], to[1], to[2], to[3]); break; }   // in this order with every compiler
       }
     }
     Frame f; if (!e->capture(f, {0, 0, 1024, 512, false, false}, 1024, 512, false)) { printf("capture failed: %s\n", SDL_GetError()); return 1; }

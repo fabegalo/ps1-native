@@ -47,6 +47,7 @@ bool Enhanced::start(const std::string& driver, std::string& error) {
     // The session keeps the console's own pace, so showing a frame must not wait for the monitor.
     for (auto mode : {SDL_GPU_PRESENTMODE_MAILBOX, SDL_GPU_PRESENTMODE_IMMEDIATE}) if (SDL_WindowSupportsGPUPresentMode(device, window, mode) && SDL_SetGPUSwapchainParameters(device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode)) break;
   }
+  padded = SDL_strcmp(SDL_GetGPUDeviceDriver(device), "metal") != 0;
   auto formats = SDL_GetGPUShaderFormats(device);
   struct Code { const Uint8* data; size_t size; };
   auto shader = [&](Code spv, Code dxbc, Code metal, u32 textures, u32 uniforms) {
@@ -122,7 +123,7 @@ void Enhanced::sample(u32 x, u32 y, u32 w, u32 h) {
     run = need; last = r;
   });
   for (size_t i = begin; i < uploads.size(); i++) {
-    auto& u = uploads[i]; const u32 pitch = (u.w + 127) & ~127u; const size_t at = (pixels.size() + 255) & ~size_t(255);   // the alignment Direct3D copies without a detour
+    auto& u = uploads[i]; const u32 pitch = rowLength(u.w); const size_t at = (pixels.size() + 255) & ~size_t(255);   // the alignment Direct3D copies without a detour
     pixels.resize(at + size_t(pitch) * u.h); u.offset = (u32)at;
     for (u32 j = 0; j < u.h; j++) memcpy(&pixels[at + size_t(j) * pitch], &gpu.vram[(u.y + j) * 1024 + u.x], u.w * 2);
     uploaded += u.w * u.h;
@@ -241,7 +242,7 @@ bool Enhanced::run(SDL_GPUCommandBuffer* commands) {
     if (from.uploads != to.uploads || from.copies != to.copies || (!n && !list.empty())) {
       auto* pass = SDL_BeginGPUCopyPass(commands);
       if (!n && !list.empty()) { SDL_GPUTransferBufferLocation s{pointsOut, 0}; SDL_GPUBufferRegion d{points, 0, u32(list.size() * sizeof(Point))}; SDL_UploadToGPUBuffer(pass, &s, &d, true); }
-      for (u32 i = from.uploads; i < to.uploads; i++) { auto& u = uploads[i]; SDL_GPUTextureTransferInfo s{pixelsOut, u.offset * 2, (u.w + 127) & ~127u, u.h}; SDL_GPUTextureRegion d{memory, 0, 0, u.x, u.y, 0, u.w, u.h, 1}; SDL_UploadToGPUTexture(pass, &s, &d, false); }
+      for (u32 i = from.uploads; i < to.uploads; i++) { auto& u = uploads[i]; SDL_GPUTextureTransferInfo s{pixelsOut, u.offset * 2, rowLength(u.w), u.h}; SDL_GPUTextureRegion d{memory, 0, 0, u.x, u.y, 0, u.w, u.h, 1}; SDL_UploadToGPUTexture(pass, &s, &d, false); }
       for (u32 i = from.copies; i < to.copies; i++) { auto& a = copies[i]; SDL_GPUTextureLocation s{picture, 0, 0, a.x * scale, a.y * scale, 0}, d = s; d.texture = before; SDL_CopyGPUTextureToTexture(pass, &s, &d, a.w * scale, a.h * scale, 1, false); }
       SDL_EndGPUCopyPass(pass);
     }
