@@ -2,9 +2,39 @@
 // Reduced to the original resolution both must agree, apart from the colour steps the original rounds away.
 #include "enhanced.h"
 #include <SDL3/SDL_main.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+
+namespace {
+// The television with pictures whose result is known. Light is compared in the middle of the tube, over whole lines and groups of stripes.
+struct Light { double colour[3], columns[360], rows[216]; };
+bool look(Gpu& gpu, Enhanced& e, Tv tv, Light& l) {
+  Frame f; auto d = gpu.display(); if (!e.capture(f, d, 1440, 1080, true, tv)) return false; l = {};
+  for (u32 y = 0; y < 216; y++) for (u32 x = 0; x < 360; x++) for (int k = 0; k < 3; k++) {
+    double v = std::pow(double(f.pixels[(y + 432) * 1440 + x + 540] >> (16 - 8 * k) & 255) / 255, 2.2); l.colour[k] += v / (216 * 360); l.columns[x] += v / (3 * 216); l.rows[y] += v / (3 * 360);
+  }
+  return true;
+}
+double wave(const double* v, int n, double period) { double a = 0, b = 0; for (int i = 0; i < n; i++) { a += v[i] * std::cos(6.283185307 * i / period); b += v[i] * std::sin(6.283185307 * i / period); } return 2 * std::hypot(a, b) / n; }
+u32 television(Gpu& gpu, Enhanced& e) {
+  u32 bad = 0; Light l; auto check = [&](bool ok, const char* what, u32 color, double a, double b) { if (!ok) { bad++; printf("television: %s, colour %04x %s: %.3f, expected %.3f\n", what, color, gpu.pal ? "PAL" : "NTSC", a, b); } };
+  for (bool pal : {false, true}) {
+    gpu.gp1(0x00000000); gpu.gp1(0x03000000); gpu.gp1(0x05000000); gpu.gp1(0x08000001 | u32(pal) << 3); gpu.gp1(0x07000000 | 16 | 256 << 10); gpu.pal = pal;
+    // Both cables have to bring every colour, with its brightness, to the screen.
+    for (u32 c : {0x0000u, 0x7fffu, 0x4210u, 0x2108u, 0x001fu, 0x03e0u, 0x7c00u, 0x03ffu, 0x2a5fu}) for (Tv tv : {Tv::Composite, Tv::Rgb}) {
+      std::fill(gpu.vram.begin(), gpu.vram.end(), u16(c)); e.written(0, 0, 1024, 512, 0); if (!look(gpu, e, tv, l)) return 1;
+      for (int k = 0; k < 3; k++) { double want = std::pow(double(c >> 5 * k & 31) / 31, 2.4); check(std::abs(l.colour[k] - want) < 0.015 + want * 0.06, tv == Tv::Rgb ? "RGB cable" : "composite cable", c, l.colour[k], want); }
+      if (c == 0x4210) { double depth = wave(l.rows, 216, 4.5) / (l.colour[1]); check(depth > 0.2, "dark lines between the lines", c, depth, 0.2); }
+    }
+    // Columns of single pixels: an RGB cable keeps them, and a composite one takes them for colour.
+    for (u32 i = 0; i < 1024 * 512; i++) gpu.vram[i] = i & 1 ? 0x7fff : 0; e.written(0, 0, 1024, 512, 0); if (!look(gpu, e, Tv::Rgb, l)) return 1; double sharp = wave(l.columns, 360, 9);
+    if (!look(gpu, e, Tv::Composite, l)) return 1; double blurred = wave(l.columns, 360, 9); check(sharp > 0.2, "fine columns through RGB", 0x7fff, sharp, 0.2); check(blurred < sharp / 2, "fine columns through composite", 0x7fff, blurred, sharp / 2);
+  }
+  return bad;
+}
+}  // namespace
 
 int main(int argc, char** argv) {
   SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
@@ -44,8 +74,10 @@ int main(int argc, char** argv) {
     for (u32 i = 0; i < 1024 * 512; i++) { u32 c = gpu.vram[i], p = f.pixels[i]; int d = 0; for (int k = 0; k < 3; k++) d = std::max(d, std::abs(int(p >> (16 - 8 * k) & 255) - int((c >> 5 * k & 31) * 255 / 31))); if (d > 40) { if (!wrong++) sx = i % 1024, sy = i / 1024; } worst = std::max(worst, (u32)d); }
     // The original picture shown through the graphics card must be exact.
     Frame o; if (!e->capture(o, {0, 0, 1024, 512, false, false}, 1024, 512, true)) return 1;
-    for (u32 i = 0; i < 1024 * 512; i++) for (int k = 0; k < 3; k++) if (std::abs(int(o.pixels[i] >> (16 - 8 * k) & 255) - int((gpu.vram[i] >> 5 * k & 31) * 255 / 31)) > 1) { wrong += 100; break; }
-    if (wrong > 40) { bad++; printf("round %u (masks %d blends %d windows %d copies %d): %u pixels differ, first %u,%u, worst %u\n", round, masks, blends, windows, copies, wrong, sx, sy, worst); }
+    u32 inexact = 0, at = 0; for (u32 i = 0; i < 1024 * 512; i++) for (int k = 0; k < 3; k++) if (std::abs(int(o.pixels[i] >> (16 - 8 * k) & 255) - int((gpu.vram[i] >> 5 * k & 31) * 255 / 31)) > 1) { if (!inexact++) at = i; break; }
+    if (wrong > 40 || inexact) { bad++; printf("round %u (masks %d blends %d windows %d copies %d): %u pixels differ, first %u,%u, worst %u\n", round, masks, blends, windows, copies, wrong, sx, sy, worst); }
+    if (inexact) printf("  shown original: %u pixels differ, first %u,%u is %06x from %04x\n", inexact, at % 1024, at / 1024, o.pixels[at] & 0xffffff, gpu.vram[at]);
   }
-  printf("%s: %u of %u rounds differ\n", e->describe().c_str(), bad, rounds); e.reset(); SDL_Quit(); return bad ? 1 : 0;
+  printf("%s: %u of %u rounds differ\n", e->describe().c_str(), bad, rounds);
+  u32 wrong = television(gpu, *e); printf("television: %u differences\n", wrong); bad += wrong; e.reset(); SDL_Quit(); return bad ? 1 : 0;
 }

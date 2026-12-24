@@ -1,7 +1,7 @@
 #version 450
 // One pixel of the enhanced picture. The blend unit computes colour + alpha * background.
 // The depth buffer holds the console's mask bit: 1 is unmasked, a masked pixel holds the number of its primitive.
-layout(set = 2, binding = 0) uniform sampler2D memory;    // the original video memory
+layout(set = 2, binding = 0) uniform usampler2D memory;    // the original video memory
 layout(set = 2, binding = 1) uniform sampler2D before;    // enhanced picture before a copy
 layout(location = 0) in vec3 color;
 layout(location = 1) in vec2 uv;
@@ -10,7 +10,7 @@ layout(location = 0) out vec4 result;
 
 const uint Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 1u << 12, OnlySemi = 1u << 13, Restore = 1u << 14, Semi = 1u << 15, Copy = 1u << 31, Dithered = 1u << 20;
 
-uint word(int x, int y) { return uint(texelFetch(memory, ivec2(x & 1023, y & 511), 0).r * 65535.0 + 0.5); }
+uint word(int x, int y) { return texelFetch(memory, ivec2(x & 1023, y & 511), 0).r; }
 vec3 unpack(uint t) { return vec3(float(t & 31u), float(t >> 5 & 31u), float(t >> 10 & 31u)); }
 
 uint texel(ivec2 at) {

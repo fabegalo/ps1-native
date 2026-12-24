@@ -31,6 +31,7 @@ struct Gpu {
   u32 status(bool oddLine) const;
   bool interlaced() const { return mode & 0x20; }
   void field(bool odd) { oddField = odd; }
+  bool shownLines() const { return !oddField; }                          // interlaced: whether the field on the screen has the odd lines; games draw the other one
   u32 firstLine() const { return rangeY & 0x3ff; }
   u32 lastLine() const { return rangeY >> 10; }
   u32 dotClock() const { constexpr u32 d[] = {10, 8, 5, 4}; return mode & 0x40 ? 7 : d[mode & 3]; }

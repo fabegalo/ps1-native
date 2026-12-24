@@ -22,7 +22,7 @@ template<class F> void pieces(u32 x, u32 y, u32 w, u32 h, F f) {
 std::unique_ptr<Enhanced> Enhanced::create(Gpu& gpu, SDL_Window* window, u32 scale, const std::string& driver, std::string& error) {
   std::unique_ptr<Enhanced> e(new Enhanced(gpu, window, std::clamp(scale, 1u, 16u)));
   if (!e->start(driver, error)) return nullptr;
-  gpu.follower = e.get(); gpu.precise = &e->exact; return e;
+  if (scale) gpu.follower = e.get(), gpu.precise = &e->exact; return e;
 }
 
 Enhanced::~Enhanced() {
@@ -30,8 +30,8 @@ Enhanced::~Enhanced() {
   if (!device) return;
   SDL_WaitForGPUIdle(device);
   for (auto* p : pipelines) SDL_ReleaseGPUGraphicsPipeline(device, p);
-  SDL_ReleaseGPUGraphicsPipeline(device, toWindow); SDL_ReleaseGPUGraphicsPipeline(device, toMemory);
-  for (auto* t : {memory, picture, mask, before}) SDL_ReleaseGPUTexture(device, t);
+  for (auto* p : {toWindow, toMemory, tubeToWindow, tubeToMemory, sending, receiving, glowing}) SDL_ReleaseGPUGraphicsPipeline(device, p);
+  for (auto* t : {memory, picture, mask, before, signal, light, glow}) SDL_ReleaseGPUTexture(device, t);
   SDL_ReleaseGPUSampler(device, nearest); SDL_ReleaseGPUSampler(device, smooth);
   SDL_ReleaseGPUBuffer(device, points); SDL_ReleaseGPUTransferBuffer(device, pointsOut); SDL_ReleaseGPUTransferBuffer(device, pixelsOut);
   if (window) SDL_ReleaseWindowFromGPUDevice(device, window);
@@ -49,16 +49,17 @@ bool Enhanced::start(const std::string& driver, std::string& error) {
   }
   auto formats = SDL_GetGPUShaderFormats(device);
   struct Code { const Uint8* data; size_t size; };
-  auto shader = [&](Code spv, Code dxbc, Code metal, bool fragment, u32 uniforms) {
+  auto shader = [&](Code spv, Code dxbc, Code metal, u32 textures, u32 uniforms) {
     SDL_GPUShaderCreateInfo i{}; Code c = formats & SDL_GPU_SHADERFORMAT_SPIRV ? spv : formats & SDL_GPU_SHADERFORMAT_DXBC ? dxbc : metal;
     i.code = c.data; i.code_size = c.size; i.format = formats & SDL_GPU_SHADERFORMAT_SPIRV ? SDL_GPU_SHADERFORMAT_SPIRV : formats & SDL_GPU_SHADERFORMAT_DXBC ? SDL_GPU_SHADERFORMAT_DXBC : SDL_GPU_SHADERFORMAT_MSL;
-    i.entrypoint = i.format == SDL_GPU_SHADERFORMAT_MSL ? "main0" : "main"; i.stage = fragment ? SDL_GPU_SHADERSTAGE_FRAGMENT : SDL_GPU_SHADERSTAGE_VERTEX;
-    i.num_samplers = fragment ? 2 : 0; i.num_uniform_buffers = uniforms; return SDL_CreateGPUShader(device, &i);
+    i.entrypoint = i.format == SDL_GPU_SHADERFORMAT_MSL ? "main0" : "main"; i.stage = textures ? SDL_GPU_SHADERSTAGE_FRAGMENT : SDL_GPU_SHADERSTAGE_VERTEX;
+    i.num_samplers = textures; i.num_uniform_buffers = uniforms; return SDL_CreateGPUShader(device, &i);
   };
   #define CODE(name) {name##_spv, sizeof name##_spv}, {name##_dxbc, sizeof name##_dxbc}, {name##_metal, sizeof name##_metal}
-  SDL_GPUShader *pv = shader(CODE(picture_vert), false, 0), *pf = shader(CODE(picture_frag), true, 0), *sv = shader(CODE(screen_vert), false, 0), *sf = shader(CODE(screen_frag), true, 1);
+  SDL_GPUShader *pv = shader(CODE(picture_vert), 0, 0), *pf = shader(CODE(picture_frag), 2, 0), *sv = shader(CODE(screen_vert), 0, 0), *sf = shader(CODE(screen_frag), 2, 1),
+    *gf = shader(CODE(signal_frag), 2, 1), *rf = shader(CODE(receiver_frag), 1, 1), *lf = shader(CODE(glow_frag), 1, 1), *tf = shader(CODE(tube_frag), 2, 1);
   #undef CODE
-  bool ok = pv && pf && sv && sf;
+  bool ok = pv && pf && sv && sf && gf && rf && lf && tf;
 
   const SDL_GPUVertexBufferDescription buffer{0, sizeof(Point), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
   const SDL_GPUVertexAttribute inputs[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, x)}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, r)},
@@ -74,26 +75,30 @@ bool Enhanced::start(const std::string& driver, std::string& error) {
     i.target_info.color_target_descriptions = &target; i.target_info.num_color_targets = 1; i.target_info.has_depth_stencil_target = true; i.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     ok = (pipelines[n] = SDL_CreateGPUGraphicsPipeline(device, &i)) != nullptr;
   }
-  auto screenPipeline = [&](SDL_GPUTextureFormat format) {
-    SDL_GPUColorTargetDescription target{format, {}}; SDL_GPUGraphicsPipelineCreateInfo i{}; i.vertex_shader = sv; i.fragment_shader = sf; i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+  auto screenPipeline = [&](SDL_GPUShader* fragment, SDL_GPUTextureFormat format) {
+    SDL_GPUColorTargetDescription target{format, {}}; SDL_GPUGraphicsPipelineCreateInfo i{}; i.vertex_shader = sv; i.fragment_shader = fragment; i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     i.target_info.color_target_descriptions = &target; i.target_info.num_color_targets = 1; return SDL_CreateGPUGraphicsPipeline(device, &i);
   };
-  if (ok) ok = (toMemory = screenPipeline(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)) && (!window || (toWindow = screenPipeline(SDL_GetGPUSwapchainTextureFormat(device, window))));
-  for (auto* s : {pv, pf, sv, sf}) if (s) SDL_ReleaseGPUShader(device, s);
+  constexpr auto Exact = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, Wide = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+  if (ok) ok = (toMemory = screenPipeline(sf, Exact)) && (tubeToMemory = screenPipeline(tf, Exact)) && (sending = screenPipeline(gf, Wide)) && (receiving = screenPipeline(rf, Wide)) && (glowing = screenPipeline(lf, Wide));
+  if (ok && window) { auto format = SDL_GetGPUSwapchainTextureFormat(device, window); ok = (toWindow = screenPipeline(sf, format)) && (tubeToWindow = screenPipeline(tf, format)); }
+  for (auto* s : {pv, pf, sv, sf, gf, rf, lf, tf}) if (s) SDL_ReleaseGPUShader(device, s);
   if (!ok) return failed("cannot prepare the enhanced picture");
 
-  auto texture = [&](SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, u32 s) { SDL_GPUTextureCreateInfo i{}; i.format = format; i.usage = usage; i.width = 1024 * s; i.height = 512 * s; i.layer_count_or_depth = i.num_levels = 1; return SDL_CreateGPUTexture(device, &i); };
-  memory = texture(SDL_GPU_TEXTUREFORMAT_R16_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1);
-  picture = texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, scale);
-  before = texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, scale);
-  mask = texture(SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, scale);
+  auto texture = [&](SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, u32 w, u32 h) { SDL_GPUTextureCreateInfo i{}; i.format = format; i.usage = usage; i.width = w; i.height = h; i.layer_count_or_depth = i.num_levels = 1; return SDL_CreateGPUTexture(device, &i); };
+  memory = texture(SDL_GPU_TEXTUREFORMAT_R16_UINT, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1024, 512);
+  constexpr auto Both = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+  picture = texture(Exact, Both, 1024 * scale, 512 * scale);
+  before = texture(Exact, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1024 * scale, 512 * scale);
+  mask = texture(SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, 1024 * scale, 512 * scale);
+  signal = texture(Wide, Both, 1024, 576); light = texture(Wide, Both, 1024, 576); glow = texture(Wide, Both, 160, 120);
   SDL_GPUSamplerCreateInfo s{}; nearest = SDL_CreateGPUSampler(device, &s); s.min_filter = s.mag_filter = SDL_GPU_FILTER_LINEAR; smooth = SDL_CreateGPUSampler(device, &s);
-  if (!memory || !picture || !before || !mask || !nearest || !smooth) return failed("not enough graphics memory for the enhanced picture");
+  if (!memory || !picture || !before || !mask || !signal || !light || !glow || !nearest || !smooth) return failed("not enough graphics memory for the enhanced picture");
   newStep(); return true;
 }
 
 std::string Enhanced::describe() const {
-  return std::string("enhanced ") + std::to_string(scale) + "x on " + SDL_GetGPUDeviceDriver(device);
+  return (gpu.follower == this ? "enhanced " + std::to_string(scale) + "x on " : std::string("original on ")) + SDL_GetGPUDeviceDriver(device);
 }
 
 void Enhanced::newStep() {
@@ -261,37 +266,60 @@ bool Enhanced::run(SDL_GPUCommandBuffer* commands) {
 // The original picture and films in 24-bit colour are read from the original memory.
 void Enhanced::prepare(const Gpu::Display& d, bool original) {
   if (!d.width || !d.height || d.off) return;
+  if (gpu.follower != this) for (u64& t : dirty) t = ~u64(0);          // nobody tells what changed, so all that is shown is sent again
   if (original || d.deep) pieces(d.x, d.y, d.deep ? (d.width * 3 + 1) / 2 + 1 : d.width, d.height, [&](u32 x, u32 y, u32 w, u32 h, u32, u32) { sample(x, y, w, h); });
   if (number > LastNumber) { newStep(); number = FirstNumber; sample(0, 0, 1024, 512); Tiles was; SDL_memcpy(was, dirty, sizeof was); whole(Restore, 0, 0, 1024, 512, 0, 0, 0, 0, MaskOnly); SDL_memcpy(dirty, was, sizeof was); }
 }
 
-void Enhanced::screen(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* to, SDL_GPUGraphicsPipeline* pipeline, const Gpu::Display& d, u32 w, u32 h, bool original) {
-  SDL_GPUColorTargetInfo color{}; color.texture = to; color.clear_color = {0, 0, 0, 1}; color.load_op = SDL_GPU_LOADOP_CLEAR; color.store_op = SDL_GPU_STOREOP_STORE;
-  auto* pass = SDL_BeginGPURenderPass(commands, &color, 1, nullptr);
-  if (d.width && d.height && !d.off) {
-    float s = std::min(float(w) / 4, float(h) / 3); SDL_GPUViewport view{(float(w) - s * 4) / 2, (float(h) - s * 3) / 2, s * 4, s * 3, 0, 1};
-    if (pipeline == toMemory) view = {0, 0, float(w), float(h), 0, 1};
-    struct { s32 area[4]; float info[4]; } u{{(s32)d.x, (s32)d.y, (s32)d.width, (s32)d.height}, {d.deep ? 2.f : original ? 1.f : 0.f, float(scale), view.w, view.h}};
-    SDL_BindGPUGraphicsPipeline(pass, pipeline); SDL_GPUTextureSamplerBinding t[] = {{picture, smooth}, {memory, nearest}}; SDL_BindGPUFragmentSamplers(pass, 0, t, 2);
-    SDL_PushGPUFragmentUniformData(commands, 0, &u, sizeof u); SDL_SetGPUViewport(pass, &view); SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+void Enhanced::screen(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* to, bool toScreen, const Gpu::Display& d, u32 w, u32 h, bool original, Tv tv) {
+  const bool visible = d.width && d.height && !d.off; float s = std::min(float(w) / 4, float(h) / 3); SDL_GPUViewport view{(float(w) - s * 4) / 2, (float(h) - s * 3) / 2, s * 4, s * 3, 0, 1}; if (!toScreen) view = {0, 0, float(w), float(h), 0, 1};
+  auto draw = [&](SDL_GPUTexture* target, SDL_GPUGraphicsPipeline* pipeline, const SDL_GPUViewport& v, SDL_GPUTexture* first, SDL_GPUTexture* second, SDL_GPUSampler* sampler, const void* data, u32 size) {
+    SDL_GPUColorTargetInfo color{}; color.texture = target; color.clear_color = {0, 0, 0, 1}; color.load_op = SDL_GPU_LOADOP_CLEAR; color.store_op = SDL_GPU_STOREOP_STORE;
+    auto* pass = SDL_BeginGPURenderPass(commands, &color, 1, nullptr);
+    if (visible) {
+      SDL_BindGPUGraphicsPipeline(pass, pipeline); SDL_GPUTextureSamplerBinding t[] = {{first, smooth}, {second, sampler}}; SDL_BindGPUFragmentSamplers(pass, 0, t, second ? 2 : 1);
+      SDL_PushGPUFragmentUniformData(commands, 0, data, size); SDL_SetGPUViewport(pass, &v); SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    }
+    SDL_EndGPURenderPass(pass);
+  };
+  const float kind = d.deep ? 2.f : original ? 1.f : 0.f; const s32 area[4] = {(s32)d.x, (s32)d.y, (s32)d.width, (s32)d.height};
+  if (tv == Tv::Off || !visible) {
+    struct { s32 area[4]; float info[4]; } u{{area[0], area[1], area[2], area[3]}, {kind, float(scale), view.w, view.h}};
+    draw(to, toScreen ? toWindow : toMemory, view, picture, memory, nearest, &u, sizeof u); return;
   }
-  SDL_EndGPURenderPass(pass);
+  // The console makes the colour subcarrier from the clock of its pixels: 15 clocks a cycle in NTSC and 12 in PAL, with 3413 and 3406 clocks a line.
+  // Softness follows the frequencies where each part has lost 3 dB: a Gaussian of deviation 0.1325 / f. A set passes about 4 MHz of brightness and 0.6 of colour.
+  const bool composite = tv == Tv::Composite, pal = gpu.pal, tall = d.height > 288; const u32 cycle = pal ? 12 : 15, line = pal ? 3406 : 3413, frame = line * (pal ? 314 : 263);
+  const float hz = pal ? 53.203425f : 53.693175f, clocks = float(d.width * gpu.dotClock()) / 1024, lines = tall ? 2.f : 1.f, cable = !composite ? 0.f : pal ? 2.f : 1.f;
+  auto soft = [&](float mhz) { return 0.1325f / mhz * hz / clocks; }; const float bright = composite ? pal ? 4.8f : 4.0f : 6.0f, left = 0.1325f / bright * hz / float(cycle) * 6.2831853f;
+  const float wave[4] = {clocks / float(cycle), float(line % cycle) / float(cycle), float(u64(shown) * frame % cycle) / float(cycle), soft(1.3f)};
+  struct { s32 area[4]; float info[4], wave[4]; } sent{{area[0], area[1], area[2], area[3]}, {kind, float(scale), cable, lines}, {wave[0], wave[1], wave[2], wave[3]}};
+  struct { float info[4], wave[4], soft[4]; } received{{float(d.height), 0, cable, lines}, {wave[0], wave[1], wave[2], wave[3]}, {soft(bright), soft(pal ? 1.0f : 0.6f), std::exp(-0.5f * left * left), 0}};
+  // Groups of three stripes, close to the 550 across a living room set. Small windows only have room for two colours, or none.
+  const float stripes = view.w < 480 ? 1.f : view.w < 1200 ? 2.f : std::max(3.f, std::round(view.w / 550));
+  struct { float info[4], view[4]; } tube{{float(d.height), float(d.height) / lines, !gpu.interlaced() ? -1.f : gpu.shownLines() ? 1.f : 0.f, stripes}, {view.w, view.h, 0.06f, 0.022f}};
+  const SDL_GPUViewport all{0, 0, 1024, float(d.height), 0, 1}, small{0, 0, 160, 120, 0, 1};
+  draw(signal, sending, all, picture, memory, nearest, &sent, sizeof sent); draw(light, receiving, all, signal, nullptr, nullptr, &received, sizeof received);
+  draw(glow, glowing, small, light, nullptr, nullptr, &tube, 16); draw(to, toScreen ? tubeToWindow : tubeToMemory, view, light, glow, smooth, &tube, sizeof tube);
 }
 
-bool Enhanced::present(bool original) {
+bool Enhanced::present(bool original, Tv tv) {
+  original |= gpu.follower != this;
   const auto d = gpu.display(); prepare(d, original); auto* commands = SDL_AcquireGPUCommandBuffer(device); if (!commands) return false;
   bool ok = run(commands); SDL_GPUTexture* to = nullptr; u32 w = 0, h = 0;
-  if (window && SDL_AcquireGPUSwapchainTexture(commands, window, &to, &w, &h) && to) screen(commands, to, toWindow, d, w, h, original);
+  if (window && SDL_AcquireGPUSwapchainTexture(commands, window, &to, &w, &h) && to) screen(commands, to, true, d, w, h, original, tv);
+  shown++;
   return SDL_SubmitGPUCommandBuffer(commands) && ok;
 }
 
-bool Enhanced::capture(Frame& f, const Gpu::Display& area, u32 width, u32 height, bool original) {
+bool Enhanced::capture(Frame& f, const Gpu::Display& area, u32 width, u32 height, bool original, Tv tv) {
+  original |= gpu.follower != this;
   f.width = width; f.height = height; f.pixels.assign(size_t(width) * height, 0xff000000); if (!width || !height) return true;
   prepare(area, original); auto* commands = SDL_AcquireGPUCommandBuffer(device); if (!commands) return false;
   bool ok = run(commands);
   SDL_GPUTextureCreateInfo i{}; i.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM; i.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; i.width = width; i.height = height; i.layer_count_or_depth = i.num_levels = 1;
   auto* to = SDL_CreateGPUTexture(device, &i); SDL_GPUTransferBufferCreateInfo b{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, width * height * 4, 0}; auto* back = SDL_CreateGPUTransferBuffer(device, &b);
-  screen(commands, to, toMemory, area, width, height, original);
+  screen(commands, to, false, area, width, height, original, tv);
   auto* pass = SDL_BeginGPUCopyPass(commands); SDL_GPUTextureRegion r{to, 0, 0, 0, 0, 0, width, height, 1}; SDL_GPUTextureTransferInfo d{back, 0, width, height}; SDL_DownloadFromGPUTexture(pass, &r, &d); SDL_EndGPUCopyPass(pass);
   auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands); ok &= fence && SDL_WaitForGPUFences(device, true, &fence, 1); SDL_ReleaseGPUFence(device, fence);
   if (const u32* p = ok ? (const u32*)SDL_MapGPUTransferBuffer(device, back, false) : nullptr) { for (u32& o : f.pixels) { u32 c = *p++; o = 0xff000000 | (c & 255) << 16 | (c & 0xff00) | (c >> 16 & 255); } SDL_UnmapGPUTransferBuffer(device, back); } else ok = false;

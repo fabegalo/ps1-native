@@ -18,7 +18,7 @@ void App::open(Uint32 wakeEvent) {
   size_t size = 0; std::string kept; if (void* data = SDL_LoadFile(preferences().c_str(), &size)) { kept.assign((char*)data, size); SDL_free(data); }
   for (auto& line : split(kept, '\n')) {
     auto eq = line.find('='); if (eq == line.npos) continue; std::string key = line.substr(0, eq), value = line.substr(eq + 1);
-    if (key == "language") english = value == "en"; else if (key == "fullscreen") fullscreen = value == "1"; else if (key == "enhanced") scale = value == "2" || value == "4" || value == "8" ? value[0] - '0' : 0; else if (key == "firmware") firmware = value; else if (key == "game") selected = value;
+    if (key == "language") english = value == "en"; else if (key == "fullscreen") fullscreen = value == "1"; else if (key == "enhanced") scale = value == "2" || value == "4" || value == "8" ? value[0] - '0' : 0; else if (key == "tv") tv = value == "composite" ? 1 : value == "rgb" ? 2 : 0; else if (key == "firmware") firmware = value; else if (key == "game") selected = value;
   }
   if (root.empty()) { loaded = true; blocked = tr("O launcher precisa ficar dentro da pasta do ps1-native.", "The launcher has to stay inside the ps1-native folder."); return; }
   start({Kind::List, {"scripts/library.py", "list"}, ""});
@@ -26,7 +26,7 @@ void App::open(Uint32 wakeEvent) {
 App::~App() { stop = true; if (worker.joinable()) worker.join(); }
 void App::save() const {
   SDL_CreateDirectory((root + ".local").c_str());
-  std::string text = std::string("language=") + (english ? "en" : "pt") + "\nfullscreen=" + (fullscreen ? "1" : "0") + "\nenhanced=" + std::to_string(scale) + "\nfirmware=" + firmware + "\ngame=" + selected + "\n";
+  std::string text = std::string("language=") + (english ? "en" : "pt") + "\nfullscreen=" + (fullscreen ? "1" : "0") + "\nenhanced=" + std::to_string(scale) + "\ntv=" + (tv == 1 ? "composite" : tv ? "rgb" : "off") + "\nfirmware=" + firmware + "\ngame=" + selected + "\n";
   SDL_SaveFile(preferences().c_str(), text.data(), text.size());
 }
 
@@ -149,7 +149,7 @@ void App::prepare(const Game* g) {
 void App::play(const Game* g, bool menu) {
   auto* f = firmwareFor(g); if (!f || busy) return; Job j{Kind::Play, {"scripts/play.py", f->path}, g ? g->title : tr("Console", "Console"), g ? g->path : ""}; auto more = [&](std::initializer_list<const char*> a) { for (auto* x : a) j.arguments.push_back(x); };
   if (g) more({"--disc", g->path.c_str()});
-  more({"--launcher", "--"}); if (g && menu) more({"--lid", "open"}); if (fullscreen) more({"--fullscreen", "on"}); if (scale) more({"--gpu", "enhanced", "--scale", scale == 2 ? "2" : scale == 4 ? "4" : "8"}); j.arguments.insert(j.arguments.end(), extra.begin(), extra.end()); start(j);
+  more({"--launcher", "--"}); if (g && menu) more({"--lid", "open"}); if (fullscreen) more({"--fullscreen", "on"}); if (scale) more({"--gpu", "enhanced", "--scale", scale == 2 ? "2" : scale == 4 ? "4" : "8"}); if (tv) more({"--tv", tv == 1 ? "composite" : "rgb"}); j.arguments.insert(j.arguments.end(), extra.begin(), extra.end()); start(j);
 }
 void App::add(const std::string& path) { start({Kind::Change, {"scripts/library.py", "add", path}, path}); }
 void App::remove(const Game& g) { start({Kind::Change, {"scripts/library.py", "remove", g.path}, g.title}); }

@@ -57,7 +57,7 @@ Code that a game builds or decompresses in memory is not on the disc in a readab
 | Open lid, or close it with the disc inside | F10 |
 | Change to the next disc of the game | F9 |
 | Fullscreen, quit | F11, Esc |
-
+| Tube television: composite cable, RGB cable, off | F7 |
 | Compare Enhanced with the original picture | F8 |
 
 Gamepads work too. Memory cards are kept in `.local/cards`.
@@ -68,6 +68,8 @@ Gamepads work too. Memory cards are kept in `.local/cards`.
 - **Enhanced** draws the game's own commands again on your graphics card, at 2, 4 or 8 times the original resolution and in 24-bit colour without dots. Shapes no longer tremble and textures no longer bend in perspective. Films and flat art keep their original detail. The game, its speed and its saves are the same in both.
 
 Choose it under **Settings** in the launcher, or append `-- --gpu enhanced --scale 4`. The picture stays 4:3. If the graphics card cannot be used, the game says so and starts with the original picture.
+
+**Tube television** shows either picture as an old set did. It rebuilds the signal of the cable, then the lines, the coloured stripes, the glow and the curve of the tube. A composite cable (yellow plug) blends the console's dots and leaves colour fringes on small letters, and an RGB cable is sharper. Choose it under **Settings**, press F7 while playing, or append `-- --tv composite` or `-- --tv rgb`. It needs a graphics card and looks best in full screen, because small windows have no room for the lines and stripes.
 
 ## Inspect discs
 

@@ -24,6 +24,7 @@ struct Job { Kind kind; std::vector<std::string> arguments; std::string title{},
 
 struct App {
   std::string root, base; bool english = false, fullscreen = false; std::string firmware;     // empty: chosen for each game
+  int tv = 0;                                                                                // television effect: 0 off, 1 composite cable, 2 RGB cable
   int scale = 0;                                                                             // Enhanced resolution; 0 is Fidelity, the original picture
   Library library; bool loaded = false; std::string blocked;                                 // why nothing can run at all
   Page page = Page::Home; std::string selected, query;

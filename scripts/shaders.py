@@ -1,10 +1,10 @@
-"""Compile the shaders of the enhanced picture for every graphics API and write src/host/shaders/compiled.h.
+"""Compile the shaders of the enhanced picture and the television for every graphics API and write src/host/shaders/compiled.h.
 
 Only needed after changing a shader: the result is kept in the repository so building needs no shader tools.
 Uses glslc, spirv-val and spirv-cross from the Vulkan SDK and fxc from the Windows SDK."""
 import argparse, pathlib, shutil, subprocess, tempfile
 HERE = pathlib.Path(__file__).resolve().parents[1]/'src/host/shaders'
-NAMES = ('picture.vert', 'picture.frag', 'screen.vert', 'screen.frag')
+NAMES = ('picture.vert', 'picture.frag', 'screen.vert', 'screen.frag', 'signal.frag', 'receiver.frag', 'glow.frag', 'tube.frag')
 
 
 def tool(name):
