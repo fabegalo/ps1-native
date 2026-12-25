@@ -12,7 +12,7 @@ The initial Windows host inspection identified Stuart Little 2 (US) and Tetris P
 ## Smooth textures · 2026-12-25
 
 - In Enhanced, textures, letters and flat art are blended instead of shown as blocks. It is on by default and changes with F6 or in the launcher. Seen in pictures of the four games on Windows x64 with one NVIDIA card, at 8 times.
-- With random commands, the middle of every texel agrees with the original GPU over all of video memory, on Direct3D 12 and Vulkan. A copy that reads a tenth of a texel to the side fails this test.
+- With random commands, the middle of every texel agrees with the original GPU over all of video memory, on Direct3D 12 and Vulkan. The GitHub systems with Linux and macOS (Metal) agree too. A copy that reads a tenth of a texel to the side fails this test.
 - The game is not affected: 51 original frames of Crash Bandicoot, Stuart Little 2 and Tetris Plus were identical to those of the version before, and so were the memory cards.
 - At 8 times without pacing, Crash Bandicoot took 2.16 ms of work a frame with it and 2.07 to 2.11 without. Driver 2 took 2.57 and 2.36.
 - Films, and pictures that a game writes straight to the screen, are not smoothed. A slower graphics card has not been tried.
@@ -23,6 +23,7 @@ The initial Windows host inspection identified Stuart Little 2 (US) and Tetris P
 - This passed on a bare Windows Server 2022 without Python, a compiler or Microsoft's C++ runtime, and on a bare Debian 12 on x64 and ARM64, all without network.
 - On Windows 11 x64, firmware 3.0 A was prepared in 20 s and Crash Bandicoot in 46 s from the launcher of the package, in such a folder and with none of the computer's tools reachable. The game then ran 1,900 frames with the enhanced picture.
 - On Ubuntu 26.04 x64 (in WSL), the package took 25 s and 28 s for the same preparations. The game ran 1,200 frames from the launcher, and 2,600 frames gave the same counts as on Windows.
+- The packages of v0.1.0-alpha.2 did the same with firmware 3.0 A and Crash Bandicoot on Windows 11 x64 and Ubuntu 26.04 x64 (in WSL). The game ran 1,200 frames from the launcher with smooth and with original textures, and 2,600 frames gave the same counts on both systems.
 - Generated code no longer uses the system's headers or libraries. Three runs of 2,600 frames of Crash Bandicoot with it and three without gave the same counts, and took 2.59 to 2.64 ms and 2.58 to 2.70 ms a frame.
 - The programs are not signed. In a new Windows Sandbox, an application control policy of Windows refused to start them. That protection was not turned off.
 
