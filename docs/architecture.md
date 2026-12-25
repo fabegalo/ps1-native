@@ -40,6 +40,7 @@ The original GPU draws every command into its own video memory in both modes. Th
 In Enhanced, the GPU also reports each command to a follower (`Follower` in `gpu.h`), which answers nothing. `src/host/enhanced.cpp` draws the same shapes, fills, copies and transfers into a larger picture of the whole video memory:
 
 - Textures and palettes are read from a copy of the original video memory. Changed parts are sent before something reads them, and earlier commands still see the older contents.
+- Textures are blended over 4 by 4 texels with a Catmull-Rom curve, which is exact in the middle of each one. Transparent texels give no colour, and the outline runs where half of the weight is visible. The blend stays inside the part of the texture that the shape uses, because its neighbours are other pictures. Surfaces with several texels in a pixel show their average.
 - The depth buffer holds the console's mask bit. Three of the four blending formulas share one blend state. Subtraction has its own, so textured shapes that subtract are drawn in two parts.
 - Interlaced modes draw all lines.
 - Colours keep the average brightness of the original's dithering.
@@ -48,7 +49,7 @@ The geometry unit rounds positions to whole pixels and drops the depth. `Precise
 
 Effects that read the picture back as a texture use the original resolution. The shaders are written once in GLSL. `scripts/shaders.py` compiles them for Vulkan, Direct3D 12 and Metal into `compiled.h`, which is kept in the repository so that building needs no shader tools.
 
-`tests/native/enhanced.cpp` sends random commands to both and compares the whole video memory.
+`tests/native/enhanced.cpp` sends random commands to both and compares the whole video memory. With an odd scale it does so with smoothed textures, in the middle of each texel.
 
 ## Portability
 

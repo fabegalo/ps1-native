@@ -41,7 +41,10 @@ int main(int argc, char** argv) {
   if (!SDL_Init(SDL_INIT_VIDEO)) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");      // a machine without a screen
   if (!SDL_Init(SDL_INIT_VIDEO)) { printf("skipped: %s\n", SDL_GetError()); return 77; }
   std::string driver = argc > 1 ? argv[1] : "", error; u32 rounds = argc > 2 ? (u32)atoi(argv[2]) : 60, scale = argc > 3 ? (u32)atoi(argv[3]) : 2, bad = 0; std::string what;
+  // Smoothed textures are exact in the middle of each texel. An odd scale has a pixel there, and only that one is compared.
+  const bool blend = scale & 1;
   Gpu gpu; auto e = Enhanced::create(gpu, nullptr, scale, driver, error); if (!e) { printf("skipped: %s\n", error.c_str()); return 77; }
+  e->blend = blend;
   for (u32 round = 0; round < rounds; round++) {
     std::mt19937 engine(round); auto random = [&] { return u32(engine()); }; auto r = [&](u32 n) { return random() % n; }; char log[256]; std::vector<std::string> done;
     auto send = [&](std::initializer_list<u32> words) { std::string s; for (u32 w : words) { gpu.gp0(w); snprintf(log, sizeof log, "%08x ", w); s += log; } done.push_back(s); };
@@ -69,7 +72,8 @@ int main(int argc, char** argv) {
       case 6: { u32 to[] = {r(1024), r(512), 1 + r(80), 1 + r(60)}; upload(to[0], to[1], to[2], to[3]); break; }   // in this order with every compiler
       }
     }
-    Frame f; if (!e->capture(f, {0, 0, 1024, 512, false, false}, 1024, 512, false)) { printf("capture failed: %s\n", SDL_GetError()); return 1; }
+    const u32 k = blend ? scale : 1; Frame f; if (!e->capture(f, {0, 0, 1024, 512, false, false}, 1024 * k, 512 * k, false)) { printf("capture failed: %s\n", SDL_GetError()); return 1; }
+    if (blend) for (u32 y = 0; y < 512; y++) for (u32 x = 0; x < 1024; x++) f.pixels[y * 1024 + x] = f.pixels[size_t(y * k + k / 2) * 1024 * k + x * k + k / 2];
     u32 wrong = 0, sx = 0, sy = 0, worst = 0;
     for (u32 i = 0; i < 1024 * 512; i++) { u32 c = gpu.vram[i], p = f.pixels[i]; int d = 0; for (int k = 0; k < 3; k++) d = std::max(d, std::abs(int(p >> (16 - 8 * k) & 255) - int((c >> 5 * k & 31) * 255 / 31))); if (d > 40) { if (!wrong++) sx = i % 1024, sy = i / 1024; } worst = std::max(worst, (u32)d); }
     // The original picture shown through the graphics card must be exact.
@@ -78,6 +82,6 @@ int main(int argc, char** argv) {
     if (wrong > 40 || inexact) { bad++; printf("round %u (masks %d blends %d windows %d copies %d): %u pixels differ, first %u,%u, worst %u\n", round, masks, blends, windows, copies, wrong, sx, sy, worst); }
     if (inexact) printf("  shown original: %u pixels differ, first %u,%u is %06x from %04x\n", inexact, at % 1024, at / 1024, o.pixels[at] & 0xffffff, gpu.vram[at]);
   }
-  printf("%s: %u of %u rounds differ\n", e->describe().c_str(), bad, rounds);
+  printf("%s, %s textures: %u of %u rounds differ\n", e->describe().c_str(), blend ? "smooth" : "original", bad, rounds);
   u32 wrong = television(gpu, *e); printf("television: %u differences\n", wrong); bad += wrong; e.reset(); SDL_Quit(); return bad ? 1 : 0;
 }

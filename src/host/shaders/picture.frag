@@ -8,7 +8,7 @@ layout(location = 1) in vec2 uv;
 layout(location = 2) flat in uvec4 how;                   // page, flags and clut; texture window and dithering; texture limits; mask number
 layout(location = 0) out vec4 result;
 
-const uint Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 1u << 12, OnlySemi = 1u << 13, Restore = 1u << 14, Semi = 1u << 15, Copy = 1u << 31, Dithered = 1u << 20;
+const uint Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 1u << 12, OnlySemi = 1u << 13, Restore = 1u << 14, Semi = 1u << 15, Copy = 1u << 31, Dithered = 1u << 20, Smooth = 1u << 21;
 
 uint word(int x, int y) { return texelFetch(memory, ivec2(x & 1023, y & 511), 0).r; }
 vec3 unpack(uint t) { return vec3(float(t & 31u), float(t >> 5 & 31u), float(t >> 10 & 31u)); }
@@ -24,16 +24,44 @@ uint texel(ivec2 at) {
   return word(base + u, row);
 }
 
+uint limited(ivec2 at) {
+  // Without limits a nearest texel may go around the page. A blend never does: the other side is another part of the picture.
+  if (how.z != 0xff00ff00u || (how.y & Smooth) != 0u) at = clamp(at, ivec2(int(how.z & 255u), int(how.z >> 16 & 255u)), ivec2(int(how.z >> 8 & 255u), int(how.z >> 24)));
+  return texel(at);
+}
+
+// Sums of weighted texels: colour, weight of the visible ones, and of those with the translucent bit.
+vec3 total = vec3(0.0); float seen = 0.0, bits = 0.0;
+void gather(ivec2 at, float weight) {
+  uint t = limited(at); if (t == 0u) return;
+  total += unpack(t) * weight; seen += weight; if (t >> 15 != 0u) bits += weight;
+}
+// Catmull-Rom: exact in the middle of each texel, so nothing gets softer than its neighbours require.
+vec4 cubic(float f) { return vec4(((-0.5 * f + 1.0) * f - 0.5) * f, (1.5 * f - 2.5) * f * f + 1.0, ((-1.5 * f + 2.0) * f + 0.5) * f, (0.5 * f - 0.5) * f * f); }
+void between(vec2 p) {
+  vec2 q = floor(p - 0.5), f = p - 0.5 - q; ivec2 i = ivec2(q);
+  vec4 x = cubic(f.x), y = cubic(f.y); for (int n = 0; n < 4; n++) for (int m = 0; m < 4; m++) gather(i + ivec2(m - 1, n - 1), x[m] * y[n]);
+}
+
 void main() {
+  vec2 across = dFdx(uv), down = dFdy(uv);
   uint flags = how.x; vec3 c = color / 248.0; bool masked = (flags & SetMask) != 0u, semi = (flags & Semi) != 0u; ivec2 at = ivec2(floor(uv));
   if ((flags & Restore) != 0u) {
     uint t = word(at.x, at.y); masked = masked || t >> 15 != 0u; semi = false;
     if ((flags & Copy) != 0u) { ivec2 size = textureSize(before, 0); int scale = size.x / 1024; c = texelFetch(before, ivec2(floor(uv * float(scale))), 0).rgb; } else c = unpack(t) / 31.0;
   } else if ((flags & Textured) != 0u) {
-    if (how.z != 0xff00ff00u) at = clamp(at, ivec2(int(how.z & 255u), int(how.z >> 16 & 255u)), ivec2(int(how.z >> 8 & 255u), int(how.z >> 24)));
-    uint t = texel(at); if (t == 0u) discard;
-    bool bit = t >> 15 != 0u; masked = masked || bit; semi = semi && bit;
-    c = (flags & Raw) != 0u ? unpack(t) / 31.0 : unpack(t) * color / (128.0 * 31.0);
+    vec3 found; bool bit;
+    if ((how.y & Smooth) != 0u) {
+      // Far surfaces show many texels in one pixel, and their average does not glitter. Near ones blend neighbours.
+      // Transparent texels give no colour. The outline runs where half of the weight is visible.
+      int nx = int(clamp(ceil(length(across) - 0.01), 1.0, 4.0)), ny = int(clamp(ceil(length(down) - 0.01), 1.0, 4.0));
+      if (nx * ny == 1) between(uv);
+      else for (int y = 0; y < ny; y++) for (int x = 0; x < nx; x++) gather(ivec2(floor(uv + across * ((float(x) + 0.5) / float(nx) - 0.5) + down * ((float(y) + 0.5) / float(ny) - 0.5))), 1.0 / float(nx * ny));
+      if (seen < 0.5) discard;
+      found = clamp(total / seen, 0.0, 31.0); bit = bits * 2.0 >= seen;
+    } else { uint t = limited(at); if (t == 0u) discard; found = unpack(t); bit = t >> 15 != 0u; }
+    masked = masked || bit; semi = semi && bit;
+    c = (flags & Raw) != 0u ? found / 31.0 : found * color / (128.0 * 31.0);
   }
   if ((flags & (semi ? OnlyOpaque : OnlySemi)) != 0u) discard;
   // Dithering and rounding down darken the original by half a step on average. The smooth colour keeps that brightness.

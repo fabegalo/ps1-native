@@ -109,5 +109,9 @@ if(PS1_SESSION)
   add_executable(test-enhanced tests/native/enhanced.cpp src/host/enhanced.cpp)
   target_link_libraries(test-enhanced PRIVATE ps1-runtime SDL3::SDL3-static)
   add_test(NAME enhanced COMMAND test-enhanced)
-  set_tests_properties(enhanced PROPERTIES SKIP_RETURN_CODE 77)   # no graphics card
+  add_executable(test-pads tests/native/pads.cpp)
+  target_link_libraries(test-pads PRIVATE ps1-runtime SDL3::SDL3-static)
+  add_test(NAME pads COMMAND test-pads)
+  add_test(NAME enhanced-smooth COMMAND test-enhanced "" 30 3)
+  set_tests_properties(enhanced enhanced-smooth pads PROPERTIES SKIP_RETURN_CODE 77)   # no graphics card, or a real gamepad in the way
 endif()

@@ -17,8 +17,9 @@ struct Content {
   bool save(std::string& error);        // writes changed memory cards
   void frame(Machine&);                 // once per frame: closes the lid, and writes cards half a second after the console stops writing
 };
-// frame:button, for scripted input: "600:down,640:circle" presses each button for eight frames
-struct Script { struct Press { u32 frame; u16 mask; };
+// frame:button, for scripted input: "600:down,640:circle" presses each button for eight frames.
+// "600:down@2" is controller 2, which "2000:plug" plugs in and "3000:unplug" takes out. Without either it is there from the start if a button of it is used.
+struct Script { struct Press { u32 frame; u16 mask; int port; }; struct Plug { u32 frame; bool in; };
   struct Lid { u32 frame, disc; bool close; }; std::vector<Lid> lids; void drive(Machine&, Content&) const;   // "900:insert", "2000:eject" and "2500:disc2"
-  std::vector<Press> presses; bool parse(const std::string&, std::string& error); u16 at(u32 frame) const; };
+  std::vector<Press> presses; std::vector<Plug> plugs; bool second = false; bool parse(const std::string&, std::string& error); u16 at(u32 frame, int port) const; void press(Serial&, u32 frame) const; };
 bool writeImage(const std::string& path, const Frame&);

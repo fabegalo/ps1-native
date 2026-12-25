@@ -20,6 +20,7 @@ public:
   void copy(u32 sx, u32 sy, u32 dx, u32 dy, u32 w, u32 h, u32 mask) override;
   void written(u32 x, u32 y, u32 w, u32 h, u32 mask) override;
 
+  bool blend = true;                                                 // textures blend their texels instead of showing them as blocks
   Precise exact;                                                     // connect the geometry unit to it for steady shapes and straight textures
   bool present(bool original, Tv);                                  // draws the recorded commands and shows the displayed area; original shows the Fidelity picture
   bool capture(Frame&, const Gpu::Display& area, u32 width, u32 height, bool original, Tv = Tv::Off);   // the same for any area, into memory
@@ -52,7 +53,7 @@ private:
   void sampleTexture(const Draw&, u32 u0, u32 v0, u32 u1, u32 v1);
   bool touch(const SDL_Rect& box);
   void add(u32 pipeline, const SDL_Rect& clip, const Point* p, u32 count);
-  void emit(const Draw&, Point* p, u32 count, u32 limits);
+  void emit(const Draw&, Point* p, u32 count, u32 limits, u32 filter);
   void whole(u32 flags, u32 x, u32 y, u32 w, u32 h, u32 sx, u32 sy, u32 bits, u32 color, u32 pipeline = 0);
   bool run(SDL_GPUCommandBuffer*);
   void screen(SDL_GPUCommandBuffer*, SDL_GPUTexture*, bool toScreen, const Gpu::Display& d, u32 w, u32 h, bool original, Tv);

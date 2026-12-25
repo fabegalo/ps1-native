@@ -75,16 +75,19 @@ Code that a game builds or decompresses in memory is not on the disc in a readab
 | Change to the next disc of the game | F9 |
 | Fullscreen, quit | F11, Esc |
 | Tube television: composite cable, RGB cable, off | F7 |
+| Smooth textures in Enhanced | F6 |
 | Compare Enhanced with the original picture | F8 |
 
-Gamepads work too. Memory cards are kept in `.local/cards`.
+The first gamepad is controller 1, together with the keyboard. A second gamepad is controller 2, and can be plugged in or out while playing. Both work as the original digital controller; the analog one and vibration are not done.
+
+Memory cards are kept in `.local/cards`.
 
 ## Picture
 
 - **Fidelity** is the original picture and the default.
-- **Enhanced** draws the game's own commands again on your graphics card, at 2, 4 or 8 times the original resolution and in 24-bit colour without dots. Shapes no longer tremble and textures no longer bend in perspective. Films and flat art keep their original detail. The game, its speed and its saves are the same in both.
+- **Enhanced** draws the game's own commands again on your graphics card, at 2, 4 or 8 times the original resolution and in 24-bit colour without dots. Shapes no longer tremble and textures no longer bend in perspective. Textures, letters and drawings are smoothed instead of showing as blocks; that can be turned off with F6 or in **Settings**. Films keep their original detail. The game, its speed and its saves are the same in both.
 
-Choose it under **Settings** in the launcher, or append `-- --gpu enhanced --scale 4`. The picture stays 4:3. If the graphics card cannot be used, the game says so and starts with the original picture.
+Choose it under **Settings** in the launcher, or append `-- --gpu enhanced --scale 4`, with `--textures original` to keep the blocks. The picture stays 4:3. If the graphics card cannot be used, the game says so and starts with the original picture.
 
 **Tube television** shows either picture as an old set did. It rebuilds the signal of the cable, then the lines, the coloured stripes, the glow and the curve of the tube. A composite cable (yellow plug) blends the console's dots and leaves colour fringes on small letters, and an RGB cable is sharper. Choose it under **Settings**, press F7 while playing, or append `-- --tv composite` or `-- --tv rgb`. It needs a graphics card and looks best in full screen, because small windows have no room for the lines and stripes.
 

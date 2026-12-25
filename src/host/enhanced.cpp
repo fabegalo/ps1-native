@@ -6,7 +6,7 @@
 
 namespace {
 constexpr u32 Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 1u << 12, OnlySemi = 1u << 13, Restore = 1u << 14, Semi = 1u << 15, Copied = 1u << 31;
-constexpr u32 Dithered = 1u << 20;     // beside the texture window
+constexpr u32 Dithered = 1u << 20, Smooth = 1u << 21;     // beside the texture window
 constexpr u32 Everywhere = 0xff00ff00, FirstNumber = 0x00800000, LastNumber = 0x3f7ffff0;   // the numbers are depths between 0 and 1
 constexpr SDL_Rect All{0, 0, 1024, 512};
 
@@ -153,7 +153,7 @@ void Enhanced::add(u32 pipeline, const SDL_Rect& clip, const Point* p, u32 count
   batch.back().count += count; list.insert(list.end(), p, p + count);
 }
 
-void Enhanced::emit(const Draw& d, Point* p, u32 count, u32 limits) {
+void Enhanced::emit(const Draw& d, Point* p, u32 count, u32 limits, u32 filter) {
   float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
   for (u32 i = 0; i < count; i++) { x0 = std::min(x0, p[i].x); y0 = std::min(y0, p[i].y); x1 = std::max(x1, p[i].x); y1 = std::max(y1, p[i].y); }
   s32 l = std::max(d.left, (s32)std::floor(x0)), t = std::max(d.top, (s32)std::floor(y0)), r = std::min(d.right + 1, (s32)std::ceil(x1)), b = std::min(d.bottom + 1, (s32)std::ceil(y1));
@@ -166,7 +166,7 @@ void Enhanced::emit(const Draw& d, Point* p, u32 count, u32 limits) {
   const SDL_Rect clip{d.left, d.top, d.right + 1 - d.left, d.bottom + 1 - d.top};
   // Small steps of a flat translucent colour do nothing on the original, and games repeat them on the same picture.
   for (u32 i = 0; i < count; i++) if (d.semi && d.flat && !d.textured) for (float* c : {&p[i].r, &p[i].g, &p[i].b}) *c = float(u32(*c) & 0xf8);
-  auto put = [&](u32 pipeline, u32 extra) { for (u32 i = 0; i < count; i++) { p[i].how[0] = flags | extra; p[i].how[1] = d.window | (d.dithered ? Dithered : 0); p[i].how[2] = limits; p[i].how[3] = number; } add(pipeline, clip, p, count); };
+  auto put = [&](u32 pipeline, u32 extra) { for (u32 i = 0; i < count; i++) { p[i].how[0] = flags | extra; p[i].how[1] = d.window | (d.dithered ? Dithered : 0) | filter; p[i].how[2] = limits; p[i].how[3] = number; } add(pipeline, clip, p, count); };
   if (!d.semi || kind != 2) return put(check, 0);
   // Subtraction needs its own blending. Texels without the translucent bit are drawn first; the two never meet.
   if (d.textured) put(check, OnlyOpaque);
@@ -175,7 +175,7 @@ void Enhanced::emit(const Draw& d, Point* p, u32 count, u32 limits) {
 
 void Enhanced::triangle(const Draw& d, const Vertex (&v)[3]) {
   float area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y); if (area == 0) return;
-  Point p[3]; u32 limits = Everywhere; float su = 0, sv = 0;
+  Point p[3]; u32 limits = Everywhere; float su = 0, sv = 0; bool soft = false;
   if (d.textured) {
     // The original reads the texel at the start of each pixel and adds half. This moves the coordinates so that a
     // larger pixel shows the same texel all over when texels and pixels have the same size, also in mirrored pictures.
@@ -183,18 +183,35 @@ void Enhanced::triangle(const Draw& d, const Vertex (&v)[3]) {
       float dx = ((b - a) * (v[2].y - v[0].y) - (c - a) * (v[1].y - v[0].y)) / area, dy = ((v[1].x - v[0].x) * (c - a) - (v[2].x - v[0].x) * (b - a)) / area;
       return 0.5f - 0.5f * (std::clamp(dx, -1.f, 1.f) + std::clamp(dy, -1.f, 1.f));
     };
-    if (v[0].w == 1 && v[1].w == 1 && v[2].w == 1) { su = shift(v[0].u, v[1].u, v[2].u); sv = shift(v[0].v, v[1].v, v[2].v); } else su = sv = 0.5f;   // in perspective the step changes along the surface
+    if (blend) {
+      // Stretched, turned and 3D textures have the middle of a texel at each corner. Flat art has a texel for each pixel, and keeps its place.
+      auto one = [&](float a, float b, float c) {
+        float dx = std::abs(((b - a) * (v[2].y - v[0].y) - (c - a) * (v[1].y - v[0].y)) / area), dy = std::abs(((v[1].x - v[0].x) * (c - a) - (v[2].x - v[0].x) * (b - a)) / area);
+        return std::abs(dx + dy - 1) < 0.03f && std::min(dx, dy) < 0.03f;
+      };
+      for (auto& p : v) soft |= p.w != 1 || p.x != std::floor(p.x) || p.y != std::floor(p.y);
+      soft |= !one(v[0].u, v[1].u, v[2].u) || !one(v[0].v, v[1].v, v[2].v);
+    }
+    if (!soft && v[0].w == 1 && v[1].w == 1 && v[2].w == 1) { su = shift(v[0].u, v[1].u, v[2].u); sv = shift(v[0].v, v[1].v, v[2].v); } else su = sv = 0.5f;   // in perspective the step changes along the surface
     auto [u0, u1] = std::minmax({v[0].u, v[1].u, v[2].u}); auto [v0, v1] = std::minmax({v[0].v, v[1].v, v[2].v});
+    // The right and bottom edges are not drawn, so flat art never shows the texel there. It belongs to another picture and may not be blended in.
+    if (blend && !soft) {
+      auto rises = [&](float a, float b, float c) { return ((b - a) * ((v[2].y - v[0].y) - (v[2].x - v[0].x)) + (c - a) * ((v[1].x - v[0].x) - (v[1].y - v[0].y))) / area > 0; };
+      if (u1 > u0) (rises(v[0].u, v[1].u, v[2].u) ? u1 : u0) += rises(v[0].u, v[1].u, v[2].u) ? -1 : 1;
+      if (v1 > v0) (rises(v[0].v, v[1].v, v[2].v) ? v1 : v0) += rises(v[0].v, v[1].v, v[2].v) ? -1 : 1;
+    }
     limits = u32(u0) | u32(u1) << 8 | u32(v0) << 16 | u32(v1) << 24;
   }
   for (int i = 0; i < 3; i++) p[i] = {v[i].x, v[i].y, v[i].w, v[i].r, v[i].g, v[i].b, v[i].u + su, v[i].v + sv, {}};
-  emit(d, p, 3, limits);
+  emit(d, p, 3, limits, blend ? Smooth : 0);
 }
 
 void Enhanced::quad(const Draw& d, const Vertex (&v)[4]) {
   Point p[6]; const int order[] = {0, 1, 2, 1, 2, 3};
   for (int i = 0; i < 6; i++) { auto& s = v[order[i]]; p[i] = {s.x, s.y, 1, s.r, s.g, s.b, s.u, s.v, {}}; }
-  emit(d, p, 6, Everywhere);
+  u32 limits = Everywhere, filter = 0;
+  if (blend && d.textured && v[0].u < v[3].u && v[0].v < v[3].v && v[3].u <= 256 && v[3].v <= 256) { limits = u32(v[0].u) | (u32(v[3].u) - 1) << 8 | u32(v[0].v) << 16 | (u32(v[3].v) - 1) << 24; filter = Smooth; }
+  emit(d, p, 6, limits, filter);
 }
 
 // An upright rectangle taken from the original memory, from the picture before a copy, or of one colour.

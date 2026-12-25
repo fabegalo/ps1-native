@@ -1,8 +1,10 @@
 // Windowed session: original picture, sound and controls through SDL3.
 // --gpu enhanced draws the picture on the graphics card at --scale times the original resolution; F8 compares it with the original.
+// Textures are smoothed there, or left in blocks with --textures original; F6 changes it.
 // --tv composite or rgb shows either picture as on a tube television with that cable; F7 changes between them and the plain picture.
 // F11 fullscreen, F10 opens the lid or closes it with the disc inside, F9 changes to the next disc of the game, Esc leaves. Keyboard: arrows, Z cross, X circle, A square, S triangle, Q/W L1/R1, 1/2 L2/R2, Enter start, Backspace select.
 #include "enhanced.h"
+#include "pads.h"
 #include "session.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -12,28 +14,6 @@
 #include <fstream>
 
 namespace {
-struct Key { SDL_Scancode key; SDL_GamepadButton pad; int bit; };
-constexpr Key Keys[] = {
-  {SDL_SCANCODE_BACKSPACE, SDL_GAMEPAD_BUTTON_BACK, 0}, {SDL_SCANCODE_RETURN, SDL_GAMEPAD_BUTTON_START, 3}, {SDL_SCANCODE_UP, SDL_GAMEPAD_BUTTON_DPAD_UP, 4},
-  {SDL_SCANCODE_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 5}, {SDL_SCANCODE_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN, 6}, {SDL_SCANCODE_LEFT, SDL_GAMEPAD_BUTTON_DPAD_LEFT, 7},
-  {SDL_SCANCODE_1, SDL_GAMEPAD_BUTTON_INVALID, 8}, {SDL_SCANCODE_2, SDL_GAMEPAD_BUTTON_INVALID, 9}, {SDL_SCANCODE_Q, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 10},
-  {SDL_SCANCODE_W, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 11}, {SDL_SCANCODE_S, SDL_GAMEPAD_BUTTON_NORTH, 12}, {SDL_SCANCODE_X, SDL_GAMEPAD_BUTTON_EAST, 13},
-  {SDL_SCANCODE_Z, SDL_GAMEPAD_BUTTON_SOUTH, 14}, {SDL_SCANCODE_A, SDL_GAMEPAD_BUTTON_WEST, 15}};
-
-u16 buttons(SDL_Gamepad* pad) {
-  const bool* k = SDL_GetKeyboardState(nullptr); u16 v = 0xffff;
-  for (auto& b : Keys) if (k[b.key] || (pad && b.pad != SDL_GAMEPAD_BUTTON_INVALID && SDL_GetGamepadButton(pad, b.pad))) v &= u16(~(1u << b.bit));
-  if (pad) {
-    auto axis = [&](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(pad, a); };
-    if (axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000) v &= u16(~0x100);
-    if (axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000) v &= u16(~0x200);
-    if (axis(SDL_GAMEPAD_AXIS_LEFTY) < -16000) v &= u16(~0x10);
-    if (axis(SDL_GAMEPAD_AXIS_LEFTX) > 16000) v &= u16(~0x20);
-    if (axis(SDL_GAMEPAD_AXIS_LEFTY) > 16000) v &= u16(~0x40);
-    if (axis(SDL_GAMEPAD_AXIS_LEFTX) < -16000) v &= u16(~0x80);
-  }
-  return v;
-}
 // Counts the times the sound device asked for more than was queued, which is heard as a click.
 struct Gaps { std::atomic<bool> playing{false}; std::atomic<u32> count{0}; };
 void SDLCALL onNeed(void* data, SDL_AudioStream*, int missing, int) { auto& g = *(Gaps*)data; if (missing > 0 && g.playing) g.count++; }
@@ -60,6 +40,8 @@ int main(int argc, char** argv) {
   if ((enhanced || tv != Tv::Off) && !(card = Enhanced::create(m.gpu, window, enhanced ? std::max(1u, (u32)std::stoul(o.get("scale", "4"))) : 0, o.get("driver"), error))) {
     fprintf(stderr, "%s\n", error.c_str()); SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "ps1-native", ((enhanced ? "The Enhanced picture is" : "The television effect is") + std::string(" not available on this computer. Starting with the original picture.\n\n") + error).c_str(), window); error.clear();
   }
+  const std::string textures = o.get("textures", "smooth"); if (textures != "smooth" && textures != "original") return fail("--textures is smooth or original");
+  if (card && enhanced) card->blend = textures == "smooth";
   if (card && enhanced && o.get("vertices") != "original") m.gte.precise = &card->exact;
   if (!card && !(renderer = SDL_CreateRenderer(window, nullptr))) return fail(SDL_GetError());
   SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100}; SDL_AudioStream* sound = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
@@ -67,7 +49,7 @@ int main(int argc, char** argv) {
   auto title = [&] { if (content.discCount > 1) SDL_SetWindowTitle(window, ("ps1-native - disc " + std::to_string(content.tray + 1) + " of " + std::to_string(content.discCount)).c_str()); }; title();
   Gaps gaps; float level = 0; int lowest = 1 << 30; std::vector<std::pair<u32, u32>> gapFrames; if (sound) { SDL_SetAudioStreamGetCallback(sound, onNeed, &gaps); if (o.get("sound") == "off") SDL_SetAudioStreamGain(sound, 0); }
   if (sound) SDL_ResumeAudioStreamDevice(sound); else fprintf(stderr, "no sound output: %s\n", SDL_GetError());
-  SDL_Texture* texture = nullptr; SDL_Gamepad* pad = nullptr; Frame f; u32 tw = 0, th = 0; bool open = true; int code = 0;
+  SDL_Texture* texture = nullptr; Pads pads; Frame f; u32 tw = 0, th = 0; bool open = true; int code = 0;
   std::vector<double> work, interval; const u64 hz = SDL_GetPerformanceFrequency(); u64 next = SDL_GetPerformanceCounter(), last = next;
   while (open && (!limit || m.frame < limit)) {
     for (SDL_Event e; SDL_PollEvent(&e);) {
@@ -75,6 +57,7 @@ int main(int argc, char** argv) {
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) open = false;
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F11 && !e.key.repeat) SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F8 && !e.key.repeat) original = !original;
+      if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F6 && !e.key.repeat && card) card->blend = !card->blend;
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F7 && !e.key.repeat) {
         if (!card) {   // from here on the graphics card shows the original picture
           SDL_DestroyRenderer(renderer); renderer = nullptr; texture = nullptr; tw = th = 0;
@@ -84,10 +67,9 @@ int main(int argc, char** argv) {
       }
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F10 && !e.key.repeat) content.lid(m, m.cdrom.disc == nullptr);
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F9 && !e.key.repeat && content.discCount > 1) { content.change(m, (content.tray + 1) % content.discCount); title(); }
-      if (e.type == SDL_EVENT_GAMEPAD_ADDED && !pad) pad = SDL_OpenGamepad(e.gdevice.which);
-      if (e.type == SDL_EVENT_GAMEPAD_REMOVED && pad && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = nullptr; }
+      pads.event(e);
     }
-    u64 begin = SDL_GetPerformanceCounter(); script.drive(m, content); if (paced) m.serial.buttons[0] &= buttons(pad);
+    u64 begin = SDL_GetPerformanceCounter(); script.drive(m, content); if (paced) pads.drive(m.serial);
     if (auto stop = m.runFrame(); stop != Machine::Stop::Frame) {
       char at[96]; snprintf(at, sizeof at, " at %08x, frame %u", m.pc, m.frame);
       error = (stop == Machine::Stop::Missing ? "Native code not prepared" : "Unsupported hardware use: " + m.unsupported) + at; code = stop == Machine::Stop::Missing ? 3 : 4;

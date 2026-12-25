@@ -75,14 +75,18 @@ bool Script::parse(const std::string& s, std::string& error) {
     auto colon = item.find(':'); std::string what = colon == item.npos ? "" : item.substr(colon + 1);
     if (what == "insert" || what == "eject") { lids.push_back({(u32)std::stoul(item), 0, what == "insert"}); continue; }
     if (what.size() == 5 && !what.compare(0, 4, "disc") && what[4] > '0' && what[4] <= '9') { lids.push_back({(u32)std::stoul(item), u32(what[4] - '0'), true}); continue; }
-    auto b = colon == item.npos ? names.end() : names.find(item.substr(colon + 1));
+    if (what == "plug" || what == "unplug") { plugs.push_back({(u32)std::stoul(item), what == "plug"}); continue; }
+    const bool two = what.size() > 2 && !what.compare(what.size() - 2, 2, "@2"); if (two) { what.resize(what.size() - 2); second = true; }
+    auto b = names.find(what);
     if (b == names.end()) { error = "invalid input " + item; return false; }
-    presses.push_back({(u32)std::stoul(item), u16(1u << b->second)});
+    presses.push_back({(u32)std::stoul(item), u16(1u << b->second), int(two)});
   }
+  if (!plugs.empty()) second = !plugs.front().in;
   return true;
 }
-void Script::drive(Machine& m, Content& c) const { m.serial.buttons[0] = at(m.frame); for (auto& l : lids) if (l.frame == m.frame) { if (l.disc) c.change(m, l.disc - 1); else c.lid(m, l.close); } }
-u16 Script::at(u32 f) const { u16 v = 0xffff; for (auto& p : presses) if (f >= p.frame && f < p.frame + 8) v &= u16(~p.mask); return v; }
+void Script::drive(Machine& m, Content& c) const { press(m.serial, m.frame); for (auto& l : lids) if (l.frame == m.frame) { if (l.disc) c.change(m, l.disc - 1); else c.lid(m, l.close); } }
+u16 Script::at(u32 f, int port) const { u16 v = 0xffff; for (auto& p : presses) if (p.port == port && f >= p.frame && f < p.frame + 8) v &= u16(~p.mask); return v; }
+void Script::press(Serial& s, u32 f) const { bool in = second; for (auto& p : plugs) if (f >= p.frame) in = p.in; s.connected[1] = in; for (int i = 0; i < 2; i++) s.buttons[i] = at(f, i); }
 
 bool writeImage(const std::string& path, const Frame& f) {
   FILE* o = fopen(path.c_str(), "wb"); if (!o) return false;

@@ -8,7 +8,7 @@ int main(int argc, char** argv) {
   u32 frames = (u32)std::stoul(o.get("frames", "60")); u64 blocks = 0;
   auto differs = [&](const char* what) { printf("diverged: %s, native pc %08x control pc %08x frame %u instruction %llu\n", what, a.pc, k.pc, a.frame, (unsigned long long)a.retired); for (int i = 0; i < 32; i++) if (a.r[i] != b.r[i]) printf(" r%d %08x %08x\n", i, a.r[i], b.r[i]); return 5; };
   while (a.frame < frames) {
-    a.serial.buttons[0] = b.serial.buttons[0] = script.at(a.frame); const Block* block;
+    script.press(a.serial, a.frame); script.press(b.serial, a.frame); const Block* block;
     if (a.dispatch(block) != Machine::Stop::Frame) { printf("missing %08x frame %u\n", a.pc, a.frame); return 3; }
     u32 next = a.run(*block); u64 cycles = b.cycles; while (b.retired < a.retired) k.step();
     b.cycles = cycles + (a.cycles - cycles);

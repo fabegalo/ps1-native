@@ -52,7 +52,7 @@ jobs:
       - run: ctest --test-dir build --output-on-failure
       # These systems have a graphics driver, so here the test may not be skipped.
       - if: runner.os != 'Windows'
-        run: build/test-enhanced
+        run: build/test-enhanced && build/test-enhanced "" 60 3
       - run: python tests/fuzz_blocks.py 1 500
       # Opens the launcher without a screen or content, and visits its pages.
       - shell: bash

@@ -2,6 +2,21 @@
 
 The initial Windows host inspection identified Stuart Little 2 (US) and Tetris Plus (US) from original Mode 2 CUE/BIN images. The second disc has 51 audio tracks and a volume descriptor spanning the disc. The inspector bounds file reads to the data track. A PS2 image with BOOT2 was rejected.
 
+## Second controller · 2026-12-25
+
+- A second gamepad is the console's controller 2. The keyboard and the first gamepad are controller 1. Without a second gamepad the port is empty, as before.
+- Tetris Plus, with scripted input for both ports: player 2 joins Classic mode with Start, and a VS match runs with each player moving their own pieces. With port 2 empty, VS mode stays at the level choice of player 2. Unplugged during a match, controller 2 stops moving its pieces, and moves them again once plugged back in.
+- Virtual gamepads cover plugging in, pressing and unplugging in any order. Two real gamepads have not been tried.
+- With one player, 26 original frames of Crash Bandicoot and Stuart Little 2 and their memory cards are identical to those of the version before.
+
+## Smooth textures · 2026-12-25
+
+- In Enhanced, textures, letters and flat art are blended instead of shown as blocks. It is on by default and changes with F6 or in the launcher. Seen in pictures of the four games on Windows x64 with one NVIDIA card, at 8 times.
+- With random commands, the middle of every texel agrees with the original GPU over all of video memory, on Direct3D 12 and Vulkan. A copy that reads a tenth of a texel to the side fails this test.
+- The game is not affected: 51 original frames of Crash Bandicoot, Stuart Little 2 and Tetris Plus were identical to those of the version before, and so were the memory cards.
+- At 8 times without pacing, Crash Bandicoot took 2.16 ms of work a frame with it and 2.07 to 2.11 without. Driver 2 took 2.57 and 2.36.
+- Films, and pictures that a game writes straight to the screen, are not smoothed. A slower graphics card has not been tried.
+
 ## Packages · 2026-12-24
 
 - A package holds the programs, Python and, on Windows and Linux, the compiler. GitHub builds each one, extracts it to a folder with spaces, an accent and Japanese letters, and uses the launcher to add a small test firmware, prepare it and turn it on. The picture had the expected colour.
@@ -42,7 +57,7 @@ The initial Windows host inspection identified Stuart Little 2 (US) and Tetris P
 - Exact positions were found for all corners of 99.8 % of the polygons in Crash Bandicoot, 92 % in Stuart Little 2 and 92 % in Driver 2.
 - N. Sanity Beach in a window at 4 times: 5,400 frames at the console's pace, 2.7 ms of work a frame, no sound gaps. Without pacing, a frame took 3.0 ms in Fidelity, 3.0 at 4 times and 3.1 at 8 times.
 - Without a usable graphics card the session warns and starts in Fidelity.
-- Not done: widescreen, and texture filtering.
+- Not done: widescreen.
 
 ## Launcher · 2026-12-22
 
@@ -59,7 +74,7 @@ The four games in the catalog start from the original 3.0 A menu, with the disc 
 | Game | Reached with scripted input | Not checked |
 | --- | --- | --- |
 | Crash Bandicoot | N. Sanity Beach | Saving |
-| Tetris Plus | Title and its demonstration, Classic mode to game over, first Puzzle stage, Edit and Option modes, saving | VS mode past its level choice |
+| Tetris Plus | Title and its demonstration, Classic mode to game over, first Puzzle stage, Edit and Option modes, saving, the start of a VS match | A VS match to its end |
 | Stuart Little 2 | First training level and its dialogue | Saving, later levels |
 | Driver 2 (v1.1, two discs) | Driving in Chicago, first mission on foot, changing discs | Later missions, saving, cities on disc 2 |
 

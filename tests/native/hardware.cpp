@@ -60,6 +60,9 @@ static void card() {
   auto select = [&] { m.writeBus(0x1f80104a, 0, 2); m.writeBus(0x1f80104e, 0x88, 2); m.writeBus(0x1f80104a, 0x1003, 2); };
   select(); m.serial.buttons[0] = 0xbff7; m.writeBus(0x1f801040, 1, 1); { bool seen = false, gone = false; for (int i = 0; i < 100; i++) { wait(20); bool on = m.readBus(0x1f801044, 2) & 0x80; seen |= on; gone = seen && !on; } CHECK(seen && gone && m.readBus(0x1f801044, 2) & 0x200); }   // a short pulse, while the interrupt stays
   m.readBus(0x1f801040, 1); CHECK(send(0x42) == 0x41); CHECK(send(0) == 0x5a); CHECK(send(0) == 0xf7); CHECK(send(0) == 0xbf);
+  // The second port answers for itself, and not at all with nothing in it.
+  auto second = [&] { m.writeBus(0x1f80104a, 0, 2); m.writeBus(0x1f80104a, 0x3013, 2); }; m.serial.buttons[1] = 0x7fef;
+  second(); send(1); CHECK(!(m.readBus(0x1f801044, 2) & 0x200)); m.serial.connected[1] = true; second(); send(1); CHECK(m.readBus(0x1f801044, 2) & 0x200); CHECK(send(0x42) == 0x41); CHECK(send(0) == 0x5a); CHECK(send(0) == 0xef); CHECK(send(0) == 0x7f);
   select(); u8 sum = 0 ^ 5; for (u8 v : {0x81, 0x57, 0, 0, 0, 5}) send(v); for (u32 i = 0; i < 128; i++) { send((u8)i); sum ^= (u8)i; } send(sum); CHECK(send(0) == 0x5c); CHECK(send(0) == 0x5d); CHECK(send(0) == 'G');
   CHECK(c.writes == 1); CHECK(c.dirty && c.data[5 * 128 + 127] == 127 && c.data[4 * 128 + 127] == 0);
   select(); for (u8 v : {0x81, 0x52, 0, 0, 0, 5}) send(v); for (int i = 0; i < 4; i++) send(0); CHECK(send(0) == 0); CHECK(send(0) == 1);
