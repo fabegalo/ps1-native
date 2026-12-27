@@ -8,7 +8,7 @@ layout(location = 1) in vec2 uv;
 layout(location = 2) flat in uvec4 how;                   // page, flags and clut; texture window, dithering, smoothing and samples of a pixel (1 for 2, 2 for 4); texture limits; mask number
 layout(location = 0) out vec4 result;
 
-const uint Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 1u << 12, OnlySemi = 1u << 13, Restore = 1u << 14, Semi = 1u << 15, Copy = 1u << 31, Dithered = 1u << 20, Smooth = 1u << 21, Samples = 22u;
+const uint Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 1u << 12, OnlySemi = 1u << 13, Restore = 1u << 14, Semi = 1u << 15, Copy = 1u << 31, Dithered = 1u << 20, Smooth = 1u << 21, Samples = 22u, Pattern = 1u << 24;
 
 uint word(int x, int y) { return texelFetch(memory, ivec2(x & 1023, y & 511), 0).r; }
 vec3 unpack(uint t) { return vec3(float(t & 31u), float(t >> 5 & 31u), float(t >> 10 & 31u)); }
@@ -86,7 +86,13 @@ void main() {
   }
   if ((flags & (semi ? OnlyOpaque : OnlySemi)) != 0u) discard;
   // Dithering and rounding down darken the original by half a step on average. The smooth colour keeps that brightness.
-  if ((flags & Restore) == 0u && (how.y & Dithered) != 0u) c -= 4.0 / 248.0;
+  if ((flags & Restore) == 0u && (how.y & Dithered) != 0u) {
+    if ((how.y & Pattern) == 0u) c -= 4.0 / 248.0;
+    else {   // the original pattern, one dot for each of its pixels
+      const int offsets[16] = int[16](-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2); ivec2 dot_ = ivec2(gl_FragCoord.xy) / (textureSize(before, 0).x / 1024);
+      c = floor((floor(clamp(c * 248.0, 0.0, 255.0) + 0.02) + float(offsets[(dot_.y & 3) * 4 + (dot_.x & 3)])) / 8.0) / 31.0;
+    }
+  }
   c = clamp(c, 0.0, 1.0);
   uint kind = flags >> 5 & 3u;
   result = !semi ? vec4(c, 0.0) : kind == 0u ? vec4(c * 0.5, 0.5) : kind == 3u ? vec4(c * 0.25, 1.0) : vec4(c, 1.0);

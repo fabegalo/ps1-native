@@ -20,6 +20,7 @@ private:
 
 struct Cdrom {
   Disc* disc = nullptr; std::string* trace = nullptr; bool irqEdge = false;
+  s32 fast = 1; bool film = false, busy = false;   // times faster than the console's drive, for data only; film: the video decoder is working, so the disc keeps its pace; busy: the program is still answering an interrupt
   u8 read(u32 reg);
   void write(u32 reg, u8 value);
   u32 dma();
@@ -31,7 +32,7 @@ private:
   std::deque<u8> params; u32 responseAt = 0, responseSize = 0;
   struct Reply { u8 kind; std::vector<u8> bytes; }; std::deque<Reply> waiting;
   s32 commandTimer = 0, secondTimer = 0, sectorTimer = 0, spinTimer = 0; u8 second = 0;
-  bool motor = true, reading = false, playing = false, seeking = false, muted = false, error = false, idError = false, haveHeader = false, opened = false;
+  bool motor = true, reading = false, playing = false, seeking = false, muted = false, error = false, idError = false, haveHeader = false, opened = false, live = false, stream = false;   // live: the last sector belongs to a film or music; stream: read with ReadS, which programs use for what has to arrive at the disc's own pace
   u32 target = 0, position = 0; bool targetSet = false; u8 raw[2352]{}, buffer[2352]{}; u32 bufferAt = 0, bufferEnd = 0, readySize = 0, readyFrom = 0; bool bufferReady = false;
   u8 header[8]{}; std::deque<s16> samples;          // 44.1 kHz stereo, played by the sound chip
   struct Xa { bool locked = false, silent = false; u8 file = 0, channel = 0; s32 last[2][2]{}; s16 ring[2][32]{}; u32 at = 0, phase = 6; } xa;
@@ -43,6 +44,7 @@ private:
   void execute();
   void finish();
   void start(bool play);
+  bool hurry() const { return fast > 1 && !film && !playing && !live && !stream && !(mode & 0x40); }
   s32 seek();                                      // moves to the pending target and returns how long that takes
   void nextSector();
 };

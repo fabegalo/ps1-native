@@ -10,14 +10,14 @@ int main(int argc, char** argv) {
   Options o; std::string error; Script script; Content content; auto machine = std::make_unique<Machine>(); Machine& m = *machine;
   if (!parse(argc, argv, o, error) || !script.parse(o.get("press"), error) || !content.attach(m, o, error)) { fprintf(stderr, "%s\n", error.c_str()); return 2; }
   std::string tty, trace; m.tty = &tty; if (!o.get("disc-trace").empty()) m.cdrom.trace = &trace; u32 frames = (u32)std::stoul(o.get("frames", "600")), every = (u32)std::stoul(o.get("every", "0")); int code = 0;
-  std::vector<double> times; Frame shot; std::string images = o.get("images");
+  std::vector<double> times; Frame shot; std::string images = o.get("images"); std::ofstream heard; if (auto p = o.get("audio"); !p.empty()) heard.open(p, std::ios::binary);   // 16-bit stereo at 44.1 kHz
   while (m.frame < frames) {
     script.drive(m, content); auto t0 = std::chrono::steady_clock::now(); auto stop = m.runFrame();
     if (stop == Machine::Stop::Missing) {
       printf("missing %08x frame %u\n", m.pc, m.frame); std::ofstream f(o.get("snapshot", "missing.ram"), std::ios::binary); f.write((const char*)m.ram, RamSize); code = 3; break;
     }
     if (stop == Machine::Stop::Unsupported) { printf("unsupported %s at %08x frame %u\n", m.unsupported.c_str(), m.pc, m.frame); code = 4; break; }
-    m.gpu.scanout(shot); times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); m.audio.clear(); content.frame(m);
+    m.gpu.scanout(shot); times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); if (heard.is_open()) heard.write((const char*)m.audio.data(), std::streamsize(m.audio.size() * 2)); m.audio.clear(); content.frame(m);
     if (every && !images.empty() && m.frame % every == 0) writeImage(images + std::to_string(m.frame) + ".ppm", shot);
   }
   if (!images.empty()) { m.gpu.scanout(shot); writeImage(images + "last.ppm", shot); }

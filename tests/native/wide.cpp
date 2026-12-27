@@ -1,8 +1,10 @@
 // Widescreen: what the geometry unit changes to make room, and which pictures are shown wide.
 #include "gte.h"
+#include "hud.h"
 #include "wide.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 static int failed = 0;
 #define CHECK(c) do { if (!(c)) { failed++; printf("%s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -59,4 +61,24 @@ static void holes() {
   s.w.toggle(Broad); narrow(); CHECK(s.show() == Tall && s.w.across() == 4096); s.w.toggle(Broad); s.scene(); s.show(); s.scene(); CHECK(s.show() == Broad);
 }
 
-int main() { geometry(); pictures(); holes(); printf(failed ? "%d checks failed\n" : "widescreen: all checks passed\n", failed); return failed ? 1 : 0; }
+// Which flat art over a scene keeps its proportions.
+struct Over {
+  Hud h; Gpu::Display area{0, 0, 320, 240, false, false}; u32 turn = 0, index = 0; std::vector<u32> moved;
+  Follower::Draw draw(bool placed, bool all = false) { Follower::Draw d{}; d.right = 319; d.bottom = 239; d.placed = placed; d.all = all; d.textured = true; return d; }
+  bool shape(float x, float y, bool all = true) { auto v = [](float x, float y) { return Follower::Vertex{x, y, 1, 0, 0, 0, 0, 0}; }; return h.scene(draw(true, all), {v(x, y), v(x + 9, y), v(x, y + 9)}, true); }
+  void scene() { turn += 7; for (u32 i = 0; i < 50; i++) shape(float((turn + i * 13) % 300), float(i * 4)); }
+  u32 flat(float x, float y, float w, float height, u32 page, bool letter = false, bool placed = false) { auto d = draw(placed); d.page = page; if (h.over()) h.flat(d, index, 1, 0, x, y, x + w, y + height, letter); return index++; }
+  void end(bool over = true) { h.finish(over, [&](const Hud::Piece& p, float middle) { CHECK(middle == 160); moved.push_back(p.first); }); }
+  bool has(u32 i) { return std::find(moved.begin(), moved.end(), i) != moved.end(); }
+};
+static void letters() {
+  { Over o; o.scene(); u32 smoke = o.flat(50, 50, 40, 40, 1), box = o.flat(10, 180, 280, 50, 2), word = o.flat(20, 190, 8, 8, 3, true), fade = o.flat(0, 0, 320, 240, 4); o.end(); CHECK(!o.has(smoke) && o.has(box) && o.has(word) && !o.has(fade)); }
+  { Over o; for (int i = 0; i < 12; i++) { o.moved.clear(); o.scene(); u32 smoke = o.flat(float(50 + i * 9), 50, 40, 40, 1), gauge = o.flat(10, 10, 60, 8, 2); o.end(); CHECK(!o.has(smoke) && o.has(gauge) == (i >= 5)); } }   // a gauge that is not letters
+  { Over o; o.scene(); u32 word = o.flat(20, 190, 8, 8, 3, true); CHECK(o.shape(200, 200) && o.shape(210, 200, false)); u32 chance = o.flat(200, 200, 9, 9, 5, false, true), rest = o.flat(200, 180, 60, 50, 6); o.end(); CHECK(o.has(word) && o.has(chance) && o.has(rest)); }   // corners that meet the scene by chance
+  { Over o; o.scene(); u32 sky = o.flat(20, 10, 64, 64, 3, true); o.scene(); u32 word = o.flat(20, 190, 8, 8, 4, true); o.end(); CHECK(!o.has(sky) && o.has(word)); }
+  { Over o; o.scene(); u32 word = o.flat(20, 190, 8, 8, 3, true); o.end(false); u32 gauge = o.flat(10, 10, 60, 8, 2); o.end(); CHECK(o.has(word) && o.has(gauge)); }   // shown before it was complete
+  { Over o; u32 word = o.flat(20, 190, 8, 8, 3, true); o.end(); CHECK(!o.has(word)); }                           // no scene
+  { Over o; o.area.y = 256; CHECK(!o.h.complete(o.area)); o.scene(); CHECK(!o.h.complete(o.area)); o.area.y = 0; o.scene(); CHECK(o.h.complete(o.area)); CHECK(o.h.complete(o.area)); }
+}
+
+int main() { geometry(); pictures(); holes(); letters(); printf(failed ? "%d checks failed\n" : "widescreen: all checks passed\n", failed); return failed ? 1 : 0; }

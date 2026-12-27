@@ -49,11 +49,11 @@ bool Machine::addModule(const Module& m) {
 void Machine::reset() {
   static_cast<Core&>(*this) = Core{}; ram = memory.data(); codePages = pages.data(); host = &Table;
   std::fill(memory.begin(), memory.end(), 0); std::fill(scratch.begin(), scratch.end(), 0); std::fill(pages.begin(), pages.end(), 0); std::fill(table.begin(), table.end(), nullptr);
-  gte = {}; gpu = {}; mdec = {}; spu = {}; videoLeft[0] = videoLeft[1] = 0; Disc* disc = cdrom.disc; std::string* trace = cdrom.trace; cdrom = {}; cdrom.disc = disc; cdrom.trace = trace;
+  const bool clear = spu.clear; gte = {}; gpu = {}; mdec = {}; spu = {}; spu.clear = clear; videoLeft[0] = videoLeft[1] = 0; Disc* disc = cdrom.disc; std::string* trace = cdrom.trace; const s32 fast = cdrom.fast; cdrom = {}; cdrom.disc = disc; cdrom.trace = trace; cdrom.fast = fast;
   Serial fresh; for (int i = 0; i < 2; i++) { fresh.cards[i] = serial.cards[i]; fresh.connected[i] = serial.connected[i]; fresh.pads[i] = serial.pads[i]; } serial = fresh;
   for (auto& t : timers) t = {};
   memset(control, 0, sizeof control); memset(dma, 0, sizeof dma); memset(dmaDone, 0, sizeof dmaDone);
-  istat = imask = cacheControl = dicr = line = samplePhase = romWait = 0; dpcr = 0x07654321; synced = nextEvent = linePhase = 0; vblank = odd = spuLine = gpuLine = false;
+  istat = imask = cacheControl = dicr = line = samplePhase = romWait = spare = films = 0; decoded = mdec.decoded; dpcr = 0x07654321; synced = nextEvent = linePhase = 0; vblank = odd = spuLine = gpuLine = false;
   pc = 0xbfc00000; audio.clear();
 }
 
@@ -109,7 +109,8 @@ u32 Machine::romCycles(u32 size) const {
 }
 
 u32 Machine::run(const Block& b) {
-  u64 before = retired; u32 next = b.run(*this);
+  u64 before = retired, start = cycles; u32 next = b.run(*this);
+  if (speed != 100) [[unlikely]] { const u64 parts = (cycles - start) * 100 + spare; cycles = start + parts / speed; spare = u32(parts % speed); }
   // Firmware code in the uncached segment waits for the ROM on every instruction.
   if (b.pc >= 0x1fc00000 && segment == 0xa0000000) cycles += (retired - before) * (romCycles(4) - CyclesPerInstruction);
   cycles += romWait; romWait = 0; return next;
@@ -150,7 +151,7 @@ void Machine::nextLine() {
   if (now == vblank) return;
   vblank = now; Timer& t1 = timers[1]; u32 m = t1.mode >> 1 & 3;
   if (t1.mode & 1) { if (now && (m == 1 || m == 2)) t1.count = 0; if (m == 0) t1.waiting = now; if (m == 2) t1.waiting = !now; if (m == 3 && now) t1.waiting = false; }
-  if (now) { frame++; irq(0); odd = !odd; gpu.field(odd); }
+  if (now) { films = mdec.decoded != decoded ? 30 : films ? films - 1 : 0; decoded = mdec.decoded; cdrom.film = films; frame++; irq(0); odd = !odd; gpu.field(odd); }
 }
 
 void Machine::sync() {
@@ -163,7 +164,7 @@ void Machine::sync() {
       else if (!(source & 1)) tick(n, d);
       else if (n == 0) { u32 dot = gpu.dotClock() * 7; t.part += d * 11; tick(0, t.part / dot); t.part %= dot; }
     }
-    cdrom.advance(d); if (cdrom.irqEdge) { cdrom.irqEdge = false; irq(2); }
+    cdrom.busy = istat & 4 || !(sr & 1); cdrom.advance(d); if (cdrom.irqEdge) { cdrom.irqEdge = false; irq(2); }
     serial.advance(d); if (serial.irqEdge) { serial.irqEdge = false; irq(7); }
     if (mdec.advance(d)) moveVideo();
     if ((samplePhase += d) == SampleCycles) {

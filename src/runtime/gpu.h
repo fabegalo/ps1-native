@@ -9,7 +9,7 @@ struct Frame { u32 width = 0, height = 0; std::vector<u32> pixels; };   // 0xAAR
 // so video memory, timing and everything the game can read stay the original's.
 struct Follower {
   struct Vertex { float x, y, w, r, g, b, u, v; };                       // video memory pixels, colour 0-255
-  struct Draw { u32 page, window, clut, mask; s32 left, top, right, bottom; bool textured, raw, semi, flat, dithered, placed = false; };   // placed: the geometry unit put it there
+  struct Draw { u32 page, window, clut, mask; s32 left, top, right, bottom; bool textured, raw, semi, flat, dithered, placed = false, all = false; };   // placed: the geometry unit put it there, or all of its corners
   virtual ~Follower() = default;
   virtual void triangle(const Draw&, const Vertex (&)[3]) = 0;           // before the original draws it
   virtual void quad(const Draw&, const Vertex (&)[4]) = 0;               // rectangles and lines: texels are exact, never stretched
@@ -65,5 +65,5 @@ private:
   bool skipLine(s32 y) const { return interlaced() && (mode & 4) && !(page & 0x400) && (u32(y) & 1) != u32(oddField); }
   void plot(s32 x, s32 y, u16 color, bool semi, bool masked);
   template<bool Tex, bool Raw, bool Semi, bool Shade> void triangle(Vertex a, Vertex b, Vertex c);
-  void drawTriangle(u32 op, Vertex a, Vertex b, Vertex c, const Precise::Point* const* exact = nullptr, const float* depth = nullptr);
+  void drawTriangle(u32 op, Vertex a, Vertex b, Vertex c, const Precise::Point* const* exact = nullptr, const float* depth = nullptr, bool all = false);
 };

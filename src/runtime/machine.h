@@ -15,6 +15,7 @@ struct Machine : Core {
   enum class Stop { Frame, Missing, Unsupported };
   Gte gte; Gpu gpu; Mdec mdec; Spu spu; Cdrom cdrom; Serial serial;
   u32 pc = 0xbfc00000, frame = 0;
+  u32 speed = 100;                      // of the processor, in percent; the devices keep the console's time
   std::vector<s16> audio;               // interleaved stereo at 44.1 kHz, drained by the host
   std::string* tty = nullptr;           // observes the firmware console output, never changes it
   std::string unsupported;
@@ -46,7 +47,7 @@ private:
   std::unordered_map<u32, std::vector<const Block*>> index;
   Timer timers[3]; u32 istat = 0, imask = 0, control[16]{}, cacheControl = 0;
   u32 dma[7][3]{}, dpcr = 0x07654321, dicr = 0; u64 dmaDone[7]{}; u32 videoLeft[2]{};   // words the two video decoder channels still have to move
-  u64 synced = 0, nextEvent = 0, linePhase = 0; u32 line = 0, samplePhase = 0; bool vblank = false, odd = false, spuLine = false, gpuLine = false;
+  u64 synced = 0, nextEvent = 0, linePhase = 0; u32 line = 0, samplePhase = 0, spare = 0, films = 0; u64 decoded = 0; bool vblank = false, odd = false, spuLine = false, gpuLine = false;
 
   void irq(u32 n) { istat |= 1u << n; }
   void sync();

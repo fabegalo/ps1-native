@@ -54,6 +54,36 @@ u32 films(Gpu& gpu, Enhanced& e) {
   }
   e.decoded = nullptr; e.blend = was; return bad;
 }
+// The last steps, each with a picture whose result is known: the pattern of dots, larger, sharper, with light around it, and for an HDR screen.
+u32 finishing(Gpu& gpu, Enhanced& e) {
+  u32 bad = 0; auto check = [&](bool ok, const char* what, double got) { if (!ok) { bad++; printf("finishing: %s: %.3f\n", what, got); } }; const bool was = e.blend; const Gpu::Display area{0, 0, 320, 240, false, false};
+  auto fill = [&](u32 color, u32 x, u32 y, u32 w, u32 h) { gpu.gp0(0x60000000 | color); gpu.gp0(x | y << 16); gpu.gp0(w | h << 16); };
+  auto clear = [&](u32 color) { gpu.gp0(0xe1000400); gpu.gp0(0xe3000000); gpu.gp0(0xe4000000 | 1023 | 511 << 10); gpu.gp0(0xe5000000); gpu.gp0(0xe6000000); fill(color, 0, 0, 320, 240); };
+  auto at = [](const Frame& f, u32 x, u32 y) { return int(f.pixels[y * f.width + x] >> 8 & 255); }; Frame a, b; std::vector<float> light;
+  e.dither = true; clear(0); gpu.gp0(0xe1000600); for (u32 i : {0x38856b47u, 0x40u << 16 | 0x10, 0x856b47u, 0x40u << 16 | 0x110, 0x856b47u, 0xc0u << 16 | 0x10, 0x856b47u, 0xc0u << 16 | 0x110}) gpu.gp0(i);
+  bool ok = e.capture(a, area, 320, 240, false); e.dither = false;
+  clear(0); gpu.gp0(0xe1000600); for (u32 i : {0x38856b47u, 0x40u << 16 | 0x10, 0x856b47u, 0x40u << 16 | 0x110, 0x856b47u, 0xc0u << 16 | 0x10, 0x856b47u, 0xc0u << 16 | 0x110}) gpu.gp0(i);
+  ok &= e.capture(b, area, 320, 240, false); if (!ok) return 1; u32 far = 0, kinds = 0;
+  for (u32 i = 0; i < 320 * 240; i++) for (int k = 0; k < 3; k++) far += std::abs(int(a.pixels[i] >> (16 - 8 * k) & 255) - int((gpu.vram[i / 320 * 1024 + i % 320] >> 5 * k & 31) * 255 / 31)) > 1;
+  for (u32 x = 32; x < 256; x++) kinds += at(b, x, 100) != at(b, 40, 100); check(!far, "dots that differ from the original", far); check(!kinds, "a flat colour without the dots", kinds);
+  // A slanted edge, shown four times as large as it was drawn.
+  clear(0); gpu.gp0(0xe1000400); for (u32 i : {0x20c0c0c0u, 0u, 239u << 16, 239u << 16 | 160u}) gpu.gp0(i); const u32 w = 1280 * e.size(), h = 960 * e.size(); auto soft = [&](const Frame& f) { u32 n = 0; for (u32 x = 0; x < w; x++) { int v = at(f, x, h / 2); n += v > 20 && v < 170; } return n; };
+  if (e.size() < 4) {
+    e.upscale = false; ok = e.capture(a, area, w, h, false); e.upscale = true; ok &= e.capture(b, area, w, h, false); if (!ok) return 1; int top = 0; for (u32 x = 0; x < w; x++) top = std::max(top, at(b, x, h / 2));
+    check(at(b, w / 8 - w / 16, h / 2) == at(a, w / 8 - w / 16, h / 2) && top <= at(a, w / 16, h / 2) + 1, "larger: a flat part keeps its colour", top); check(soft(b) && soft(b) <= soft(a), "larger: the edge is not softer", double(soft(b)) - soft(a));
+  }
+  // Sharpness makes a step steeper, adds no rings beyond black and white, and leaves flat parts alone.
+  clear(0x404040); for (u32 i = 0; i < 8; i++) fill(0x404040 + i * 0x101010, 100 + i * 2, 0, 220 - i * 2, 240);
+  ok = e.capture(a, area, 320, 240, false); e.sharp = 1; ok &= e.capture(b, area, 320, 240, false); e.sharp = 0; if (!ok) return 1; int most = 0, least = 255, before_ = 0; for (u32 x = 98; x < 118; x++) most = std::max(most, at(b, x + 1, 100) - at(b, x, 100)), before_ = std::max(before_, at(a, x + 1, 100) - at(a, x, 100)), least = std::min(least, at(b, x, 100));
+  check(most > before_ && most < before_ * 3, "sharper steps", double(most) / before_); check(std::abs(at(a, 50, 100) - at(b, 50, 100)) <= 1 && std::abs(at(a, 200, 100) - at(b, 200, 100)) <= 1, "flat parts when sharper", at(b, 50, 100));
+  // Light around a white square on black, and what an HDR screen gets.
+  clear(0); fill(0xffffff, 150, 110, 20, 20); e.bloom = 1; ok = e.capture(b, area, 320, 240, false); e.bloom = 0; ok &= e.capture(a, area, 320, 240, false) && e.capture(a, area, 320, 240, false, Tv::Off, &light); if (!ok) return 1;
+  check(at(b, 146, 120) > 20 && at(b, 146, 120) < 200, "light beside a bright square", at(b, 146, 120)); check(at(b, 20, 20) == 0, "far from it", at(b, 20, 20)); check(at(b, 160, 120) > 250, "the square itself", at(b, 160, 120));
+  auto value = [&](u32 x, u32 y) { return light[(y * 320 + x) * 4 + 1]; }; check(value(160, 120) > 2 && value(160, 120) < 3.1, "highlight on an HDR screen", value(160, 120)); check(value(20, 20) == 0, "black on an HDR screen", value(20, 20));
+  clear(0xffffff); ok = e.capture(a, area, 320, 240, false, Tv::Off, &light); if (!ok) return 1; check(std::abs(value(160, 120) - 1) < 0.02, "a white screen on an HDR screen", value(160, 120));
+  gpu.gp0(0x02848484); gpu.gp0(0); gpu.gp0(320 | 240 << 16); ok = e.capture(a, area, 320, 240, true, Tv::Off, &light); if (!ok) return 1; check(std::abs(value(160, 120) - 0.2307) < 0.01, "original grey on an HDR screen", value(160, 120));
+  e.blend = was; return bad;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -106,5 +136,5 @@ int main(int argc, char** argv) {
     if (inexact) printf("  shown original: %u pixels differ, first %u,%u is %06x from %04x\n", inexact, at % 1024, at / 1024, o.pixels[at] & 0xffffff, gpu.vram[at]);
   }
   printf("%s, %s textures: %u of %u rounds differ\n", e->describe().c_str(), blend ? "smooth" : "original", bad, rounds);
-  u32 wrong = television(gpu, *e); printf("television: %u differences\n", wrong); bad += wrong; wrong = films(gpu, *e); printf("films: %u differences\n", wrong); bad += wrong; e.reset(); SDL_Quit(); return bad ? 1 : 0;
+  u32 wrong = television(gpu, *e); printf("television: %u differences\n", wrong); bad += wrong; wrong = films(gpu, *e); printf("films: %u differences\n", wrong); bad += wrong; wrong = finishing(gpu, *e); printf("finishing: %u differences\n", wrong); bad += wrong; e.reset(); SDL_Quit(); return bad ? 1 : 0;
 }

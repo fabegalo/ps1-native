@@ -6,6 +6,7 @@
 struct Spu {
   std::vector<u8> ram = std::vector<u8>(0x80000);
   bool irqLine = false;
+  bool clear = false;                   // what is heard is mixed again with a better filter and no hard limit; all that programs can read stays the original's
   u16 read(u32 reg) const;
   void write(u32 reg, u16 value);
   void push(u16 value);                 // manual or DMA transfer
@@ -18,7 +19,7 @@ private:
   enum Phase : u8 { Off, Attack, Decay, Sustain, Release };
   struct Voice {
     u32 address = 0, repeat = 0, counter = 0; bool decoded = false, keepRepeat = false; u8 flags = 0, delay = 0;
-    s16 history[2]{}, previous[3]{}, samples[28]{};
+    s16 history[2]{}, previous[7]{}, samples[28]{};
     Phase phase = Off; s32 volume = 0, target = 0, last = 0; Envelope envelope; Sweep pan[2];
   };
   Voice voices[24]; Sweep master[2];
@@ -35,7 +36,8 @@ private:
   void tick(Sweep&);
   void enter(u32 n, Phase);
   void decode(u32 n);
-  void voice(u32 n, s32 modulation, s32 out[2]);
+  void voice(u32 n, s32 modulation, s32 out[2], float fine[2]);
+  float exact(const Voice&, u32 pitch) const;
   void reverb(s16 left, s16 right, s32 out[2]);
   void reverbCore();
 };

@@ -88,13 +88,32 @@ Memory cards are kept in `.local/cards`.
 ## Picture
 
 - **Fidelity** is the original picture and the default.
-- **Enhanced** draws the game's own commands again on your graphics card, at 2, 4 or 8 times the original resolution and in 24-bit colour without dots. Shapes no longer tremble and textures no longer bend in perspective. Textures, letters and drawings are smoothed instead of showing as blocks; that can be turned off with F6 or in **Settings**. The edges of shapes, and of leaves, fences and letters inside a texture, are smoothed too, with F4 to turn it off, which also saves graphics memory. Films lose the blocks and coloured squares of their compression, but keep the console's resolution. The game, its speed and its saves are the same in both.
+- **Enhanced** draws the game's own commands again on your graphics card, at 2, 4, 8 or 16 times the original resolution and in 24-bit colour without dots. Shapes no longer tremble and textures no longer bend in perspective. Textures, letters and drawings are smoothed instead of showing as blocks; that can be turned off with F6 or in **Settings**. The edges of shapes, and of leaves, fences and letters inside a texture, are smoothed too, with F4 to turn it off, which also saves graphics memory. Films lose the blocks and coloured squares of their compression, but keep the console's resolution. The game, its speed and its saves are the same in both.
 
 Choose it under **Settings** in the launcher, or append `-- --gpu enhanced --scale 4`, with `--textures original` to keep the blocks and `--edges original` to keep the stairs along edges. If the graphics card cannot be used, the game says so and starts with the original picture.
 
-**Widescreen** shows more to both sides of 3D scenes in Enhanced, in 16:9 or 21:9. Choose it under **Settings**, press F5 while playing, or append `--aspect 16:9` to the Enhanced options. Menus, films and flat games stay 4:3. Letters and maps over a scene get wider with it. Some games, such as Crash Bandicoot, only draw what a 4:3 screen shows; they go back to 4:3 by themselves, and F5 insists. This is the only option that changes what a game calculates, so it is off until you choose it.
+**Widescreen** shows more to both sides of 3D scenes in Enhanced, in 16:9, 21:9 or 32:9. Choose it under **Settings**, press F5 while playing, or append `--aspect 16:9` to the Enhanced options. Menus, films and flat games stay 4:3. Letters, maps and other flat art over a scene keep their proportions and move to the sides; `--letters wide` stretches them instead. Some games, such as Crash Bandicoot, only draw what a 4:3 screen shows; they go back to 4:3 by themselves, and F5 insists. This is the only option that changes what a game calculates, so it is off until you choose it.
 
 **Tube television** shows either picture as an old set did. It rebuilds the signal of the cable, then the lines, the coloured stripes, the glow and the curve of the tube. A composite cable (yellow plug) blends the console's dots and leaves colour fringes on small letters, and an RGB cable is sharper. Choose it under **Settings**, press F7 while playing, or append `-- --tv composite` or `-- --tv rgb`. It needs a graphics card and looks best in full screen, because small windows have no room for the lines and stripes.
+
+More options of Enhanced, all in **Settings** and off until you choose them:
+
+- **Sharpness** (`--sharpness 0` to `100`) and **glow** around bright places (`--bloom 0` to `100`).
+- **Original dots** (`--dither original`) brings back the console's pattern between colours.
+- **HDR** (`--hdr on`) lets bright places shine more on a screen with HDR turned on in the system. It also works with Fidelity.
+
+Where the picture is smaller than the window, it is enlarged with AMD's FSR 1. `--upscale linear` turns that off.
+
+## Speed and sound
+
+Everything takes the time it took on the console until you choose otherwise in **Settings**, or after `--`:
+
+- **Disc drive** (`--cd 1` to `16`) shortens loading. Films, music and voices from the disc keep their pace.
+- **Processor** (`--cpu 100` to `400`, in percent) avoids slowdown in heavy scenes. The game's own clock stays right.
+- **Clear sound** (`--voices clear`) keeps high notes that the console's sound chip dulls. The game cannot tell.
+- **Variable refresh rate** (`--vrr on`) shows each picture when it is ready, on screens with G-Sync, FreeSync or the like.
+
+A faster drive or processor changes when things happen, so a game may misbehave with them. Go back to the original if something fails.
 
 ## Inspect discs
 

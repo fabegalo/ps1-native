@@ -102,14 +102,14 @@ s32 Cdrom::seek() {
   u32 to = targetSet ? target : position; double far = std::abs(double(to) - double(position)), turn = std::abs(std::sqrt(to + 150.0) - std::sqrt(position + 150.0));
   double ticks = std::clamp((3 + turn * 0.2 + std::sqrt(turn) * 2.5 + far / 60000) / 2, 1.0, 150.0);
   position = to; targetSet = false; seeking = true;
-  return std::max(spinTimer, 3 * Tick) + s32(ticks) * Tick;                               // the disc must first reach its speed
+  return (std::max(spinTimer, 3 * Tick) + s32(ticks) * Tick) / (hurry() ? fast : 1);      // the disc must first reach its speed
 }
 
 void Cdrom::start(bool play) {
   if (reading && !playing && !play && !targetSet) return;                                  // already reading from there
   if (!motor) { motor = true; spinTimer = 165 * Tick; }
   sectorTimer = seek() + (mode & 0x80 && !play ? Tick / 2 : Tick);
-  bool silent = xa.silent; xa = {}; xa.silent = silent; reading = true; playing = play; waiting.erase(std::remove_if(waiting.begin(), waiting.end(), [](const Reply& r) { return r.kind == 1; }), waiting.end()); samples.clear();
+  live = false; bool silent = xa.silent; xa = {}; xa.silent = silent; reading = true; playing = play; waiting.erase(std::remove_if(waiting.begin(), waiting.end(), [](const Reply& r) { return r.kind == 1; }), waiting.end()); samples.clear();
 }
 
 void Cdrom::execute() {
@@ -127,7 +127,7 @@ void Cdrom::execute() {
     if (!disc) { fail(0x80); break; }
     if (!p.empty() && p[0]) { u32 n = fromBcd(p[0]); if (!n || n > disc->tracks.size()) { fail(0x10); break; } target = disc->tracks[n - 1].first; targetSet = true; }
     start(true); ack(); break;
-  case 0x06: case 0x1b: if (!disc) { fail(0x80); break; } ack(); start(false); break;
+  case 0x06: case 0x1b: if (!disc) { fail(0x80); break; } ack(); stream = command == 0x1b; start(false); break;
   case 0x07: if (motor) fail(0x20); else { ack(); later(Second / 2); } break;
   case 0x08: ack(); reading = playing = seeking = false; later(motor ? Second * 2 / 5 : 50000); break;
   case 0x09: ack(); later(reading ? Second / (mode & 0x80 ? 30 : 15) : 7000); reading = playing = seeking = false; break;
@@ -185,7 +185,7 @@ void Cdrom::nextSector() {
     if (mode & 4 && (lba % 10) == 0) { u32 rel = lba - t->first, a = lba + 150; bool r = lba / 10 & 1; u32 m = r ? rel : a; reply(1, {status(), bcd(u32(t - disc->tracks.data()) + 1), 1, bcd(m / 4500), u8(bcd(m / 75 % 60) | (r ? 0x80 : 0)), bcd(m % 75), 0, 0}); }
     return;
   }
-  memcpy(header, s + 12, 8); haveHeader = true;
+  memcpy(header, s + 12, 8); haveHeader = true; live = !t->audio && s[15] == 2 && s[18] & 0x46;   // real time, sound or video
   if (!t->audio && s[15] == 2 && (s[18] & 0x44) == 0x44) {        // real-time audio goes to the sound chip, not to the program
     if (mode & 8 && (s[16] != filterFile || s[17] != filterChannel)) return;
     if (mode & 0x40) xaSector(s);
@@ -226,7 +226,10 @@ void Cdrom::advance(u32 cycles) {
   if (due(commandTimer)) { if (flag) commandTimer = 1; else execute(); }
   if (spinTimer > 0) spinTimer -= (s32)cycles;
   if (due(secondTimer)) finish();
-  if (reading && due(sectorTimer)) { sectorTimer += Second / (mode & 0x80 && !playing ? 150 : 75); nextSector(); }
+  const s32 each = Second / (mode & 0x80 && !playing ? 150 : 75);
+  // A faster drive gives a sector early only when the program has taken the one before, so nothing is lost and it is never slower.
+  if (reading && !seeking && hurry() && sectorTimer <= each - each / fast && !busy && !flag && waiting.empty() && !bufferReady) sectorTimer = 1;
+  if (reading && due(sectorTimer)) { sectorTimer += each; nextSector(); }
 }
 void Cdrom::audio(s32& l, s32& r) {
   l = r = 0; if (samples.size() < 2) return;

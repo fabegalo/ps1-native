@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 
 namespace {
 s32 amplify(s32 s, s32 v) { return s32(s64(s) * v >> 15); }
@@ -24,6 +25,21 @@ const std::array<s32, 512>& gaussian() {
     return out;
   }();
   return table;
+}
+// The console's filter keeps only four samples and dulls the high notes. This one keeps eight, for several speeds:
+// a sample played faster than it was recorded loses what the output cannot hold.
+constexpr u32 Taps = 8, Steps = 256, Kinds = 5;
+struct Filters { float at[Kinds][Steps + 1][Taps]; };
+const Filters& filters() {
+  static const auto all = [] {
+    auto f = std::make_unique<Filters>(); constexpr double pi = 3.14159265358979323846, cut[Kinds] = {0.94, 0.75, 0.5, 0.36, 0.25};
+    for (u32 k = 0; k < Kinds; k++) for (u32 p = 0; p <= Steps; p++) {
+      double sum = 0, w[Taps]; for (u32 i = 0; i < Taps; i++) { const double x = double(i) - 3 - double(p) / Steps, r = x / 4.001; w[i] = (x == 0 ? 1 : std::sin(pi * x * cut[k]) / (pi * x * cut[k])) * (0.42 + 0.5 * std::cos(pi * r) + 0.08 * std::cos(2 * pi * r)); sum += w[i]; }
+      for (u32 i = 0; i < Taps; i++) f->at[k][p][i] = float(w[i] / sum);
+    }
+    return f;
+  }();
+  return *all;
 }
 constexpr s32 Fir[20] = {-1, 2, -10, 35, -103, 266, -616, 1332, -2960, 10246, 10246, -2960, 1332, -616, 266, -103, 35, -10, 2, -1};
 }  // namespace
@@ -67,7 +83,7 @@ void Spu::enter(u32 n, Phase p) {
 void Spu::decode(u32 n) {
   static constexpr s32 A[] = {0, 60, 115, 98, 122}, B[] = {0, 0, -52, -55, -60};
   Voice& v = voices[n]; u16 head = half(v.address); u32 shift = head & 15, filter = std::min(4, head >> 4 & 7); if (shift > 12) shift = 9;
-  v.flags = head >> 8 & 7; for (int i = 0; i < 3; i++) v.previous[i] = v.samples[25 + i];
+  v.flags = head >> 8 & 7; for (int i = 0; i < 7; i++) v.previous[i] = v.samples[21 + i];
   for (u32 i = 0; i < 28; i++) {
     s32 s = s16((half(v.address + 2 + (i >> 2) * 2) >> ((i & 3) * 4) & 15) << 12) >> shift;
     s += v.history[0] * A[filter] >> 6; s += v.history[1] * B[filter] >> 6;
@@ -75,20 +91,29 @@ void Spu::decode(u32 n) {
   }
 }
 
-void Spu::voice(u32 n, s32 modulation, s32 out[2]) {
-  Voice& v = voices[n]; out[0] = out[1] = 0; u32 bit = 1u << n;
+// The voice between its samples. It comes two samples later than the original, so that as many are known after it as before.
+float Spu::exact(const Voice& v, u32 pitch) const {
+  const u32 kind = pitch <= 0x1000 ? 0 : pitch <= 0x1555 ? 1 : pitch <= 0x2000 ? 2 : pitch <= 0x2d00 ? 3 : 4; const s32 i = v.counter >> 12; const u32 part = v.counter & 4095; const float between = float(part & 15) / 16;
+  const float *a = filters().at[kind][part >> 4], *b = filters().at[kind][(part >> 4) + 1]; float sum = 0;
+  for (s32 t = 0; t < s32(Taps); t++) { const s32 k = i - 7 + t; sum += float(k < 0 ? v.previous[k + 7] : v.samples[k]) * (a[t] + (b[t] - a[t]) * between); } return sum;
+}
+
+void Spu::voice(u32 n, s32 modulation, s32 out[2], float fine[2]) {
+  Voice& v = voices[n]; out[0] = out[1] = 0; fine[0] = fine[1] = 0; u32 bit = 1u << n;
   if (v.delay) { if (v.delay == 4) ended &= ~bit; v.delay--; v.last = 0; return; }
   if (v.phase == Off) { v.last = 0; tick(v.pan[0]); tick(v.pan[1]); if (!(regs[0xd5] & 0x40)) return; }
   touch(v.address);
   if (!v.decoded) { decode(n); v.decoded = true; if (v.flags & 4 && !v.keepRepeat) v.repeat = v.address; }
-  s32 s = 0;
+  s32 s = 0, pitch = regs[n * 8 + 2]; float heard = 0;
+  if (n && (regs[0xc8] | regs[0xc9] << 16) & bit) pitch = amplify((s16)pitch, clamp16(modulation) + 0x8000) & 0xffff;
   if (v.volume) {
     if ((regs[0xca] | regs[0xcb] << 16) & bit) s = (s16)noise;
     else {
       auto& g = gaussian(); u32 f = v.counter >> 4 & 255; s32 i = v.counter >> 12;
-      auto at = [&](s32 k) { return s32(k < 0 ? v.previous[k + 3] : v.samples[k]); };
+      auto at = [&](s32 k) { return s32(k < 0 ? v.previous[k + 7] : v.samples[k]); };
       s = (g[255 - f] * at(i - 3) >> 15) + (g[511 - f] * at(i - 2) >> 15) + (g[256 + f] * at(i - 1) >> 15) + (g[f] * at(i) >> 15);
     }
+    if (clear) heard = ((regs[0xca] | regs[0xcb] << 16) & bit ? float(s) : exact(v, u32(std::min(pitch, 0x3fff)))) * float(v.volume) / 32768;
     s = amplify(s, v.volume);
   }
   v.last = s;
@@ -98,14 +123,12 @@ void Spu::voice(u32 n, s32 modulation, s32 out[2]) {
     else if (v.phase == Decay && v.volume < v.target) enter(n, Sustain);
     else if (v.phase == Release && v.volume <= 0) enter(n, Off);
   }
-  s32 pitch = regs[n * 8 + 2];
-  if (n && (regs[0xc8] | regs[0xc9] << 16) & bit) pitch = amplify((s16)pitch, clamp16(modulation) + 0x8000) & 0xffff;
   v.counter += std::min(pitch, 0x3fff);
   if (v.counter >> 12 >= 28) {
     v.counter -= 28 << 12; v.decoded = false; v.address = (v.address + 16) & 0x7ffff;
     if (v.flags & 1) { ended |= bit; v.address = v.repeat & 0x7fff0; if (!(v.flags & 2) && v.phase != Off) enter(n, Off); }
   }
-  for (int c = 0; c < 2; c++) { out[c] = amplify(s, v.pan[c].level); tick(v.pan[c]); }
+  for (int c = 0; c < 2; c++) { out[c] = amplify(s, v.pan[c].level); fine[c] = heard * float(v.pan[c].level) / 32768; tick(v.pan[c]); }
 }
 
 void Spu::reverbCore() {
@@ -162,10 +185,10 @@ void Spu::reverb(s16 l, s16 r, s32 out[2]) {
 }
 
 void Spu::sample(s32 cdLeft, s32 cdRight, s16 out[2]) {
-  u16 control = regs[0xd5]; s32 sum[2]{}, wet[2]{}, modulation = 0; u32 echo = regs[0xcc] | regs[0xcd] << 16;
+  u16 control = regs[0xd5]; s32 sum[2]{}, wet[2]{}, modulation = 0; float mix[2]{}; u32 echo = regs[0xcc] | regs[0xcd] << 16;
   for (u32 n = 0; n < 24; n++) {
-    s32 v[2]; voice(n, modulation, v); modulation = voices[n].last;
-    for (int c = 0; c < 2; c++) { sum[c] += v[c]; if (echo >> n & 1) wet[c] += v[c]; }
+    s32 v[2]; float fine[2]; voice(n, modulation, v, fine); modulation = voices[n].last;
+    for (int c = 0; c < 2; c++) { sum[c] += v[c]; mix[c] += fine[c]; if (echo >> n & 1) wet[c] += v[c]; }
     if (keyOff >> n & 1 && voices[n].phase != Off && voices[n].phase != Release) enter(n, Release);
     if (keyOn >> n & 1) {
       Voice& k = voices[n]; k.address = (u32(regs[n * 8 + 3]) * 8) & 0x7fff0; k.counter = 0; k.decoded = k.keepRepeat = false; k.delay = 4; k.volume = 0;
@@ -173,7 +196,7 @@ void Spu::sample(s32 cdLeft, s32 cdRight, s16 out[2]) {
     }
   }
   keyOn = keyOff = 0;
-  if ((control & 0xc000) != 0xc000) sum[0] = sum[1] = wet[0] = wet[1] = 0;
+  if ((control & 0xc000) != 0xc000) sum[0] = sum[1] = wet[0] = wet[1] = 0, mix[0] = mix[1] = 0;
   static constexpr u8 frequency[] = {0, 84, 140, 180}; u32 fs = control >> 8 & 3, limit = (0x8000u >> (control >> 10 & 15)) << 16;
   noiseCount += 0x10000 + frequency[fs]; if ((noiseCount & 0xffff) >= 210) noiseCount += 0x10000 - frequency[fs];
   if (limit && noiseCount >= limit) { noiseCount %= limit; u32 t = noise >> 10 & 63; noise = noise << 1 | s32((0x9696969669696969ull >> (63 - t)) & 1); }
@@ -181,9 +204,16 @@ void Spu::sample(s32 cdLeft, s32 cdRight, s16 out[2]) {
   s16 cd[] = {clamp16(cdLeft), clamp16(cdRight)};
   put(capture, cd[0]); put(0x400 + capture, cd[1]); put(0x800 + capture, clamp16(voices[1].last)); put(0xc00 + capture, clamp16(voices[3].last));
   capture = (capture + 2) & 0x3ff;
-  if (control & 1) for (int c = 0; c < 2; c++) { s32 v = amplify(cd[c], (s16)regs[0xd8 + c]); sum[c] += v; if (control & 4) wet[c] += v; }
+  if (control & 1) for (int c = 0; c < 2; c++) { s32 v = amplify(cd[c], (s16)regs[0xd8 + c]); sum[c] += v; mix[c] += float(v); if (control & 4) wet[c] += v; }
   s32 back[2]; reverb(clamp16(wet[0]), clamp16(wet[1]), back);
-  for (int c = 0; c < 2; c++) { out[c] = clamp16(amplify(clamp16(sum[c] + back[c]), master[c].level)); tick(master[c]); }
+  for (int c = 0; c < 2; c++) {
+    out[c] = clamp16(amplify(clamp16(sum[c] + back[c]), master[c].level));
+    if (clear) {   // loud moments bend towards the limit instead of being cut
+      constexpr float Knee = 28000, Room = 32767 - Knee; float x = (mix[c] + float(back[c])) * float(master[c].level) / 32768, size = std::abs(x);
+      if (size > Knee) x = std::copysign(Knee + Room * std::tanh((size - Knee) / Room), x); out[c] = (s16)std::lrint(x);
+    }
+    tick(master[c]);
+  }
 }
 
 void Spu::push(u16 v) { touch(transfer); put(transfer, v); transfer = (transfer + 2) & 0x7ffff; }

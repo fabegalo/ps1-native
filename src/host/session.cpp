@@ -43,6 +43,12 @@ bool Content::attach(Machine& m, const Options& o, std::string& error) {
     tray = (u32)std::stoul(o.get("tray", "1")) - 1; if (tray >= discCount) { error = "no such disc: " + o.get("tray"); return false; }
     if (o.get("lid") != "open") m.cdrom.disc = &discs[tray];
   }
+  // Both change the timing that games see, so they stay as on the console unless asked for.
+  m.cdrom.fast = std::stoi(o.get("cd", "1")); m.speed = (u32)std::stoul(o.get("cpu", "100"));
+  if (m.cdrom.fast < 1 || m.cdrom.fast > 16) { error = "--cd is how many times faster the disc is, from 1 to 16"; return false; }
+  if (m.speed < 100 || m.speed > 400) { error = "--cpu is the speed of the processor in percent, from 100 to 400"; return false; }
+  const std::string voices = o.get("voices", "original"); if (voices != "original" && voices != "clear") { error = "--voices is original or clear"; return false; }
+  m.spu.clear = voices == "clear";
   const std::string kind = o.get("pads", "dualshock"); if (kind != "dualshock" && kind != "digital") { error = "--pads is dualshock or digital"; return false; }
   for (auto& p : m.serial.pads) p.plain = kind == "digital";
   for (int i = 0; i < 2; i++) {

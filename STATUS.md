@@ -2,6 +2,17 @@
 
 The initial Windows host inspection identified Stuart Little 2 (US) and Tetris Plus (US) from original Mode 2 CUE/BIN images. The second disc has 51 audio tracks and a volume descriptor spanning the disc. The inspector bounds file reads to the data track. A PS2 image with BOOT2 was rejected.
 
+## Picture, speed and sound options · 2026-12-27
+
+All are off by default, except FSR where the picture is smaller than the window. They apply to every game alike. Tried in scripted runs on Windows x64 with an RTX 4070.
+
+- With the options off, the four games gave the same original frames and memory cards as the version before. The enlarged pictures are the same too with `--upscale linear`. Driver 2 at 8 times took 2.08 ms of work a frame in its best run of five, and 2.11 before.
+- In widescreen, letters, maps and dialogue keep their proportions in Driver 2 (16:9 and 32:9) and Stuart Little 2 (16:9).
+- With `--cd 8 --cpu 200` the four games reach the same places as before: the first level, the training, the game board and driving in Chicago. Driver 2 did so at 1, 2, 4, 8 and 16. It hung at first, because sectors came while it still handled the last one. Longer play is untested.
+- The clear sound leaves pictures and memory cards of Crash Bandicoot, Stuart Little 2 and Tetris Plus identical. Its volume is within 2 % of the original, and between 5 and 8 kHz it is 0.2 to 3 dB stronger. Nobody has compared them by ear.
+- 16 times, FSR, sharpness, glow, the original dots and the HDR values pass their tests on Direct3D 12 and Vulkan.
+- Not tried: an HDR screen that is turned on, a variable refresh rate screen seen by a person, a weaker graphics card, Linux and macOS.
+
 ## DualShock · 2026-12-27
 
 - Both controllers are DualShocks by default, with sticks, vibration and the Analog button. The answers follow psx-spx and ares, and are checked byte by byte in the hardware test.

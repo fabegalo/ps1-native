@@ -1,6 +1,8 @@
 // Device checks with expectations worked out by hand from psx-spx. No firmware or disc needed.
 #include "machine.h"
+#include <cmath>
 #include <cstdio>
+#include <filesystem>
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { printf("%s:%d: %s\n", __FILE__, __LINE__, #x); failures++; } } while (0)
 
@@ -140,4 +142,48 @@ static void video() {
   CHECK(r(0x80020000) == red * 0x10001); CHECK(r(0x800201fc) == red * 0x10001); CHECK(r(0x80020200) == dark * 0x10001); CHECK(r(0x80020210) == red * 0x10001);
 }
 
-int main() { geometry(); graphics(); system(); card(); drive(); video(); printf(failures ? "%d checks failed\n" : "hardware checks passed\n", failures); return failures != 0; }
+// A disc with sectors of data, then of a film, for a drive that is faster than the console's.
+static void hurry() {
+  const auto path = std::filesystem::temp_directory_path() / "ps1-native-disc.bin", list = std::filesystem::temp_directory_path() / "ps1-native-disc.txt";
+  { std::ofstream f(path, std::ios::binary), t(list); for (int n = 0; n < 200; n++) { char s[2352]{}; s[15] = 2; s[18] = n < 100 ? 8 : 0x48; s[24] = char(n); f.write(s, sizeof s); } t << "data 0 200 0 " << path.string() << "\n"; }
+  {
+    Disc d; std::string error; CHECK(d.load(list.string(), error)); constexpr int Turn = 33868800 / 150 / 1000;
+    // Reads some sectors as a program does and returns the time between them. Slow programs take each one later.
+    auto read = [&](s32 fast, u8 second, u8 frame, u8 mode, int late, bool film = false, u8 command = 6) {
+      Drive a; a.c.disc = &d; a.c.fast = fast; a.c.film = film; a.send(0x0e, {mode}); a.wait(12000); a.send(2, {0, second, frame}); a.send(command); int time = 0, got = 0, last = -1; bool order = true;
+      for (int n = 0; n < 400000 && got < 40; n++) { a.wait(1); if (got) time++; if (a.kind() != 1) continue; a.wait(late); time += got ? late : 0; a.c.read(1); a.clear(); a.out(0, 3, 0x80); int v = a.c.read(2); order &= last < 0 || v == last + 1; last = v; a.out(0, 3, 0); got++; }
+      CHECK(got == 40 && order); return time / 39;
+    };
+    const int normal = read(1, 2, 0, 0x80, 0); CHECK(std::abs(normal - Turn) < 5);
+    const int quick = read(8, 2, 0, 0x80, 0); CHECK(quick < Turn / 7 && quick > Turn / 10);
+    CHECK(read(8, 2, 0, 0x80, 100) > 100 && read(8, 2, 0, 0x80, 100) < Turn);                                                    // waits for a slow program and loses nothing
+    CHECK(read(8, 3, 0x30, 0x80, 0) == read(1, 3, 0x30, 0x80, 0) && read(8, 2, 0, 0xc0, 0) == normal && read(8, 2, 0, 0x80, 0, true) == normal && read(8, 2, 0, 0x80, 0, false, 0x1b) == normal);   // films and music keep their pace
+  }
+  std::filesystem::remove(path); std::filesystem::remove(list);
+}
+
+// Clear sound against the original for the same voice: it keeps high notes and the volume, drops the false ones, and nothing that programs can read changes.
+static void sound() {
+  auto play = [&](u32 period, u16 pitch, bool clear, std::vector<double>& heard, std::vector<u8>& ram, int volume = 0x1fff) {
+    Spu s; s.clear = clear; auto w = [&](u32 r, u32 v) { s.write(r, (u16)v); }; w(0x1aa, 0xc000); w(0x180, 0x3fff); w(0x182, 0x3fff); w(0x1a6, 0x1000 / 8);
+    for (u32 b = 0; b < 2; b++) { u8 block[16]{}; block[0] = 0; block[1] = b ? 3 : 4; for (u32 i = 0; i < 28; i++) { int v = int(std::lround(6 * std::sin(6.283185307 * (i + 0.5) / period))); block[2 + i / 2] |= u8((v & 15) << (i & 1) * 4); } for (int i = 0; i < 16; i += 2) s.push(u16(block[i] | block[i + 1] << 8)); }
+    w(0, volume); w(2, volume); w(4, pitch); w(6, 0x1000 / 8); w(8, 0x000f); w(10, 0x1fc0); w(0x188, 1); s16 out[2]; u32 reads = 0; heard.clear();
+    for (int i = 0; i < 6000; i++) { s.sample(0, 0, out); if (i >= 1088 && i < 1088 + 4704) heard.push_back(out[0]); reads = reads * 31 + s.read(12) + s.read(0x19c); } ram = s.ram; return reads;
+  };
+  auto level = [](const std::vector<double>& v, double f) { double a = 0, b = 0; for (size_t i = 0; i < v.size(); i++) { a += v[i] * std::cos(6.283185307 * f * double(i)); b += v[i] * std::sin(6.283185307 * f * double(i)); } return 2 * std::hypot(a, b) / double(v.size()); };
+  std::vector<double> a, b; std::vector<u8> x, y;
+  CHECK(play(28, 0x1000, false, a, x) == play(28, 0x1000, true, b, y) && x == y); const double low = level(a, 1. / 28), same = level(b, 1. / 28); CHECK(low > 1000 && same / low > 0.97 && same / low < 1.05);
+  play(4, 0x0800, false, a, x); play(4, 0x0800, true, b, y); CHECK(x == y);
+  CHECK(level(b, 1. / 8) > level(a, 1. / 8) * 1.15);                    // a high note is not dulled
+  CHECK(level(b, 3. / 8) / level(b, 1. / 8) < 0.1);                     // and its mirror stays small
+  play(28, 0x1000, true, b, y, 0x3fff); double most = 0; for (double v : b) most = std::max(most, std::abs(v)); CHECK(most <= 32767 && most > 5000);
+}
+
+// A faster processor takes less of the console's time for the same work.
+static void processor() {
+  static Machine m; static constexpr u32 words[1] = {0}; static const Block block{0x80001000, 100, words, [](Core& c) -> u32 { retire(c, 100); return 0x80001000; }};
+  for (u32 speed : {100u, 150u, 400u}) { m.reset(); m.speed = speed; for (int i = 0; i < 300; i++) m.run(block); CHECK(m.cycles == 300 * 100 * CyclesPerInstruction * 100 / speed); CHECK(m.retired == 30000); }
+  m.speed = 100; m.reset();
+}
+
+int main() { geometry(); graphics(); system(); card(); drive(); hurry(); processor(); sound(); video(); printf(failures ? "%d checks failed\n" : "hardware checks passed\n", failures); return failures != 0; }

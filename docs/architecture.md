@@ -51,13 +51,25 @@ In Enhanced, the GPU also reports each command to a follower (`Follower` in `gpu
 
 The geometry unit rounds positions to whole pixels and drops the depth. `Precise` remembers the exact values under the rounded position, which reaches the GPU unchanged however the game moves it. A polygon whose corners are all found is drawn in perspective. Corners a game calculates by itself stay on whole pixels, with one exception. Games split large surfaces and calculate the point in the middle on the CPU, often out of place. Where three corners are known and the texture is laid out as a parallelogram, so is the surface, and the fourth corner follows from the others. It replaces the game's when it lies within three quarters of the shape's size, and the neighbouring shapes of the same frame use it as well. Some games multiply near vertices before projecting them, which falsifies their depth. The depths of a four-sided shape then come from its outline.
 
-For widescreen (`src/host/wide.h`), the geometry unit moves every projected vertex towards the middle of the screen: to 3/4 of its distance for 16:9 and 9/16 for 21:9. The picture then holds more of the scene, and showing it wider gives the shapes their proportions back. Games leave out what is off the screen by the same positions, so most draw the new parts themselves. Positions and overflow flags that the game reads change with it. Nothing else does.
+For widescreen (`src/host/wide.h`), the geometry unit moves every projected vertex towards the middle of the screen: to 3/4 of its distance for 16:9, 9/16 for 21:9 and 3/8 for 32:9. The picture then holds more of the scene, and showing it wider gives the shapes their proportions back. Games leave out what is off the screen by the same positions, so most draw the new parts themselves. Positions and overflow flags that the game reads change with it. Nothing else does.
 
 Points 8 pixels apart in video memory remember what was last drawn over them: one colour, flat art, or a scene placed by the geometry unit, with or without room. Room is made while at least 40 % of the shown picture is a scene, until less than 10 % is. A picture is shown wide if it was drawn with room, so menus, films and pictures being changed keep their shape. If the new sides stay empty beside a scene in 8 pictures, the game goes back to 4:3.
 
+Letters, maps and other flat art over such a scene are found by `src/host/hud.h`: they come after the last scene shape and use one texel per pixel, or stay in place while the view moves. They are held until the picture is complete, then drawn narrower and moved to the nearest side. Pieces as wide as the screen stay.
+
+The last steps work on the shown picture only, and only when one of them is on: enlarging with FSR 1 (`upscale.frag`), light around bright places (`bloom.frag`), then sharpness and the values for an HDR screen (`finish.frag`). HDR gives white the level the system asks for, and more only to places brighter than their surroundings. Without any of them the picture goes to the window as before.
+
 Effects that read the picture back as a texture use the original resolution. The shaders are written once in GLSL. `scripts/shaders.py` compiles them for Vulkan, Direct3D 12 and Metal into `compiled.h`, which is kept in the repository so that building needs no shader tools.
 
-`tests/native/enhanced.cpp` sends random commands to both and compares the whole video memory. With an odd scale it does so with smoothed textures, in the middle of each texel, and with smooth edges turned on and off between rounds. `tests/native/precise.cpp` checks the corners that are worked out. Films are tested with blocks of known steps, which must go, beside a real edge, which must stay.
+`tests/native/enhanced.cpp` sends random commands to both and compares the whole video memory. With an odd scale it does so with smoothed textures, in the middle of each texel, and with smooth edges turned on and off between rounds. `tests/native/precise.cpp` checks the corners that are worked out. Films are tested with blocks of known steps, which must go, beside a real edge, which must stay. The last steps are tested with pictures whose result is known, HDR included.
+
+## Speed and sound options
+
+`--cpu` scales only the cycles that instructions take. Devices and timers keep the console's time. `--cd` shortens the wait for the next sector, seeks and starts. A sector comes early only for data that the game reads with retries (ReadN), once the one before was acknowledged and taken and the processor is not busy with an interrupt. Music, voices, films and other real-time sectors keep their pace.
+
+`--voices clear` calculates a second mix beside the original one. Each voice goes through a filter of eight samples in place of the console's four, and loud moments bend towards the limit in place of being cut. Echo, envelopes and everything a game can read come from the original mix.
+
+`--vrr on` presents without waiting for the screen, after a short delay that evens the time between pictures.
 
 ## Portability
 
