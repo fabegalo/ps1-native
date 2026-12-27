@@ -1,0 +1,39 @@
+// Corners that games calculate themselves: the middle of a split surface is found again from the corners around it.
+#include "precise.h"
+#include <cmath>
+#include <cstdio>
+
+static int failed = 0;
+#define CHECK(c) do { if (!(c)) { failed++; printf("%s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+struct Corner { float x, y, w; u32 key; };
+// A tilted floor of 3 by 3 corners, seen in perspective.
+static Corner corner(float u, float v) {
+  float x = -200 + 400 * u + 60 * v, y = 150 - 20 * u, z = 900 - 500 * v + 80 * u; Corner c{160 + 300 * x / z, 120 + 300 * y / z, z, 0};
+  c.key = (u16)(s16)std::floor(c.x) | (u32)(u16)(s16)std::floor(c.y) << 16; return c;
+}
+
+int main() {
+  Precise p; Corner at[3][3]; const s32 texel[] = {0, 32, 63};
+  auto project = [&](s32 dx, s32 dy) {     // the game keeps all but the middle, which it places by itself
+    for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) { auto& c = at[j][i] = corner(float(i) / 2, float(j) / 2); if (i == 1 && j == 1) c.key = (u16)(u32(s32(std::floor(c.x)) + dx)) | u32(s32(std::floor(c.y)) + dy) << 16; else p.add(c.key, c.x, c.y, c.w, false); }
+  };
+  auto draw = [&](int i, int j, const Precise::Point** e, bool turned = false) {
+    u32 key[4]; s32 uv[4][2]; for (int k = 0; k < 4; k++) { int x = i + (k & 1), y = j + (k >> 1); key[k] = at[y][x].key; uv[k][0] = texel[x]; uv[k][1] = texel[y]; }
+    if (turned) uv[3][0] -= 20;
+    u32 found = p.find(key, 4, e); return found == 3 ? p.fourth(key, uv, e) : found == 4;
+  };
+  const Precise::Point* e[4]; const Precise::Point* first = nullptr;
+  project(9, 4); CHECK(!draw(0, 0, e, true) && !e[3]);                          // the texture is not a parallelogram
+  for (int n = 0; n < 4; n++) {
+    CHECK(draw(n & 1, n >> 1, e)); auto* m = e[3 - n]; if (!m) continue;
+    CHECK(std::abs(m->x - at[1][1].x) < 0.05 && std::abs(m->y - at[1][1].y) < 0.05 && std::abs(m->w - at[1][1].w) < 0.5);
+    if (!first) first = m; CHECK(m == first);                                  // the four shapes meet in one point
+  }
+  CHECK(p.completed == 1);
+  p.frame++; project(9, 4); CHECK(draw(1, 1, e) && p.completed == 2);           // worked out again from the corners of this frame
+  p.frame += 10; project(150, 60); CHECK(!draw(0, 0, e) && !e[3]);              // too far away to be the middle of this surface
+  p.frame += 10; for (auto& c : {corner(0, 0), corner(0.5f, 0), corner(0, 0.5f)}) p.add(c.key, c.x, c.y, c.w, true);
+  at[1][1] = corner(0.5f, 0.5f); CHECK(!draw(0, 0, e));                         // depths that the game may have changed say nothing
+  printf(failed ? "%d checks failed\n" : "exact position checks passed\n", failed); return failed != 0;
+}

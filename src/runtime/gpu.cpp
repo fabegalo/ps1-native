@@ -253,7 +253,7 @@ void Gpu::drawTriangle(u32 op, Vertex a, Vertex b, Vertex c, const Precise::Poin
     if (x1 - x0 < 1024 && y1 - y0 < 512) {
       s32 mx = wrap11(x0 + offsetX) - x0, my = wrap11(y0 + offsetY) - y0; Follower::Vertex v[3]; const Vertex* from[] = {&a, &b, &c};
       for (int i = 0; i < 3; i++) { auto& p = *from[i]; auto& k = op & 16 ? p : a; v[i] = {float(p.x + mx), float(p.y + my), 1, float(k.r), float(k.g), float(k.b), float(p.u), float(p.v)}; if (exact && exact[i]) { v[i].x = exact[i]->x + float(mx); v[i].y = exact[i]->y + float(my); if (depth) v[i].w = depth[i]; } }
-      follower->triangle(drawing(op & 4, op & 1, op & 2, !(op & 16), op & 4 ? !(op & 1) : op & 16), v);
+      auto d = drawing(op & 4, op & 1, op & 2, !(op & 16), op & 4 ? !(op & 1) : op & 16); d.placed = exact != nullptr; follower->triangle(d, v);
     }
   }
   (this->*table[(op & 4 ? 8 : 0) | (op & 1 ? 4 : 0) | (op & 2) | (op >> 4 & 1)])(a, b, c);
@@ -272,7 +272,9 @@ void Gpu::polygon() {
   }
   if (follower && precise) {
     // A game may cut a shape and calculate new corners itself. Those it kept stay where the neighbouring shapes have them.
-    u32 found = precise->find(at, n, exact); bool upright = n == 4 && v[0].y == v[1].y && v[2].y == v[3].y && v[0].x == v[2].x && v[1].x == v[3].x;
+    u32 found = precise->find(at, n, exact);
+    if (n == 4 && found == 3 && op & 4) { s32 uv[4][2]; for (u32 k = 0; k < 4; k++) uv[k][0] = v[k].u, uv[k][1] = v[k].v; found += precise->fourth(at, uv, exact); }
+    bool upright = n == 4 && v[0].y == v[1].y && v[2].y == v[3].y && v[0].x == v[2].x && v[1].x == v[3].x;
     known = found == n || (found && !upright); straight = found == n && Precise::depths(exact, n, depth);   // an upright rectangle is flat art that met the position by chance
   }
   drawTriangle(op, v[0], v[1], v[2], known ? exact : nullptr, straight ? depth : nullptr);

@@ -63,6 +63,30 @@ static void card() {
   // The second port answers for itself, and not at all with nothing in it.
   auto second = [&] { m.writeBus(0x1f80104a, 0, 2); m.writeBus(0x1f80104a, 0x3013, 2); }; m.serial.buttons[1] = 0x7fef;
   second(); send(1); CHECK(!(m.readBus(0x1f801044, 2) & 0x200)); m.serial.connected[1] = true; second(); send(1); CHECK(m.readBus(0x1f801044, 2) & 0x200); CHECK(send(0x42) == 0x41); CHECK(send(0) == 0x5a); CHECK(send(0) == 0xef); CHECK(send(0) == 0x7f);
+  // DualShock. Each exchange sends the bytes after the address and compares the answers.
+  auto& pad = m.serial.pads[0]; m.serial.buttons[0] = 0xbff1; pad.sticks[0] = 1; pad.sticks[1] = 2; pad.sticks[2] = 3; pad.sticks[3] = 4;
+  auto talk = [&](std::vector<u8> out, std::vector<u8> in) {
+    select(); send(1); m.writeBus(0x1f80104a, 0x1013, 2); bool good = true; for (size_t i = 0; i < out.size(); i++) { const u8 v = send(out[i]); const bool more = m.readBus(0x1f801044, 2) & 0x200; m.writeBus(0x1f80104a, 0x1013, 2); if (v != in[i] || more != (i + 1 < out.size())) { good = false; printf("byte %zu: %02x, expected %02x, more %d\n", i, v, in[i], more); } }
+    return good;
+  };
+  CHECK(talk({0x42, 0, 0, 0}, {0x41, 0x5a, 0xf7, 0xbf}));                                                      // digital: the sticks are no buttons
+  CHECK(talk({0x42, 0, 0x40, 1}, {0x41, 0x5a, 0xf7, 0xbf}) && pad.small && !pad.large); CHECK(talk({0x42, 0, 0, 0}, {0x41, 0x5a, 0xf7, 0xbf}) && !pad.small);   // the older way, one motor
+  pad.press(); CHECK(talk({0x42, 0, 0, 0, 0, 0, 0, 0}, {0x73, 0x5a, 0xf1, 0xbf, 1, 2, 3, 4})); pad.press();
+  CHECK(talk({0x44}, {0x41}));                                                                                  // settings only after entering them
+  CHECK(talk({0x43, 0, 1, 0}, {0x41, 0x5a, 0xf7, 0xbf}));
+  CHECK(talk({0x42, 0, 0, 0, 0, 0, 0, 0}, {0xf3, 0x5a, 0xf1, 0xbf, 1, 2, 3, 4}));
+  CHECK(talk({0x45, 0, 0, 0, 0, 0, 0, 0}, {0xf3, 0x5a, 1, 2, 0, 2, 1, 0})); CHECK(talk({0x44, 0, 1, 3, 0, 0, 0, 0}, {0xf3, 0x5a, 0, 0, 0, 0, 0, 0})); CHECK(talk({0x45, 0, 0, 0, 0, 0, 0, 0}, {0xf3, 0x5a, 1, 2, 1, 2, 1, 0}));
+  CHECK(talk({0x46, 0, 0, 0, 0, 0, 0, 0}, {0xf3, 0x5a, 0, 0, 1, 2, 0, 10})); CHECK(talk({0x46, 0, 1, 0, 0, 0, 0, 0}, {0xf3, 0x5a, 0, 0, 1, 1, 1, 20})); CHECK(talk({0x47, 0, 0, 0, 0, 0, 0, 0}, {0xf3, 0x5a, 0, 0, 2, 0, 1, 0}));
+  CHECK(talk({0x4c, 0, 0, 0, 0, 0, 0, 0}, {0xf3, 0x5a, 0, 0, 0, 4, 0, 0})); CHECK(talk({0x4c, 0, 1, 0, 0, 0, 0, 0}, {0xf3, 0x5a, 0, 0, 0, 7, 0, 0})); CHECK(talk({0x48, 0, 1, 0, 0, 0, 0, 0}, {0xf3, 0x5a, 0, 0, 0, 0, 1, 0}));
+  CHECK(talk({0x4d, 0, 0, 1, 255, 255, 255, 255}, {0xf3, 0x5a, 255, 255, 255, 255, 255, 255})); CHECK(talk({0x4d, 0, 0, 1, 255, 255, 255, 255}, {0xf3, 0x5a, 0, 1, 255, 255, 255, 255}));
+  CHECK(talk({0x43, 0, 0, 0, 0, 0, 0, 0}, {0xf3, 0x5a, 0, 0, 0, 0, 0, 0}));
+  CHECK(talk({0x42, 0, 1, 0x90, 0, 0, 0, 0}, {0x73, 0x5a, 0xf1, 0xbf, 1, 2, 3, 4}) && pad.small == 1 && pad.large == 0x90);
+  pad.press(); CHECK(pad.analog && pad.large);                                                                  // locked by the game
+  for (int i = 0; i < 20; i++) { for (int n = 0; n < 2000; n++) wait(2000); CHECK(talk({0x42, 0, 1, 0x90, 0, 0, 0, 0}, {0x73, 0x5a, 0xf1, 0xbf, 1, 2, 3, 4})); }   // read often enough
+  for (int n = 0; n < 43000; n++) wait(2000);                                                                  // and then left alone
+  CHECK(!pad.analog && !pad.small && !pad.large); CHECK(talk({0x42, 0, 0x40, 1}, {0x41, 0x5a, 0xf7, 0xbf}) && !pad.small);
+  pad.press(); CHECK(talk({0x42, 0, 0, 0, 0, 0, 0, 0}, {0x73, 0, 0xf1, 0xbf, 1, 2, 3, 4})); m.reset(); CHECK(pad.analog);     // the button after settings; the console's reset leaves the controller as it is
+  pad.press(); pad.plain = true; pad.press(); CHECK(!pad.analog && talk({0x43}, {0x41})); pad.plain = false;
   select(); u8 sum = 0 ^ 5; for (u8 v : {0x81, 0x57, 0, 0, 0, 5}) send(v); for (u32 i = 0; i < 128; i++) { send((u8)i); sum ^= (u8)i; } send(sum); CHECK(send(0) == 0x5c); CHECK(send(0) == 0x5d); CHECK(send(0) == 'G');
   CHECK(c.writes == 1); CHECK(c.dirty && c.data[5 * 128 + 127] == 127 && c.data[4 * 128 + 127] == 0);
   select(); for (u8 v : {0x81, 0x52, 0, 0, 0, 5}) send(v); for (int i = 0; i < 4; i++) send(0); CHECK(send(0) == 0); CHECK(send(0) == 1);

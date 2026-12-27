@@ -1,3 +1,4 @@
+// The DualShock follows ares, ares/ps1/peripheral/dualshock/dualshock.cpp at 99a40a48, and psx-spx.
 // CD-ROM command responses, seek and spindle times and compressed audio follow ares (ISC), ares/ps1/disc/command.cpp, drive.cpp and cdxa.cpp at 99a40a48, and psx-spx.
 #include "devices.h"
 #include <algorithm>
@@ -259,12 +260,44 @@ u8 MemoryCard::exchange(u32 n, u8 in, bool& ack) {
   flags &= ~0x0c; writes++; if (memcmp(&data[sector * 128], pending, 128)) { memcpy(&data[sector * 128], pending, 128); dirty = true; } return 'G';
 }
 
+void Controller::press() {
+  if (plain || locked) return;
+  if (unlocked) ready = 0;                         // tells the game that its settings are gone
+  analog = !analog; config = false; std::fill_n(map, 6, u8(255)); motor(0, 0);
+}
+u8 Controller::exchange(u32 n, u8 in, u16 buttons, bool& ack) {
+  if (n == 1) {
+    command = in; ack = in == 0x42 || (!plain && (in == 0x43 || (config && in >> 4 == 4)));
+    const bool all = config || analog; size = all ? 9 : 5; std::fill_n(reply, 6, u8(0));
+    if (in == 0x42 || !config) { reply[0] = u8(buttons | (all ? 0 : 6)); reply[1] = u8(buttons >> 8); std::copy_n(sticks, 4, reply + 2); }   // the sticks are also buttons, only in analog mode
+    else if (in == 0x45) { const u8 about[] = {1, 2, analog, 2, 1, 0}; std::copy_n(about, 6, reply); }
+    else if (in == 0x47) { reply[2] = 2; reply[4] = 1; }
+    else if (in == 0x4d) std::copy_n(map, 6, reply);
+    return config ? 0xf3 : analog ? 0x73 : 0x41;
+  }
+  ack = n + 1 < size; if (n == 2) return ready;
+  const u32 at = n - 3; if (at > 5) return 0xff;
+  const u8 out = reply[at];                        // what is received only changes the bytes after it
+  switch (command) {
+  case 0x42:
+    if (unlocked) { if (map[at] == 0) motor(in & 1, large); else if (map[at] == 1) motor(small, in); }
+    else if (at == 0) first = in; else if (at == 1) motor(first >> 6 == 1 && in & 1, 0);           // the way of the older controllers with one motor
+    break;
+  case 0x43: if (at == 0 && in <= 1) { config = in; unlocked = true; if (in) { ready = 0x5a; watched = true; watch = Watch; } } break;
+  case 0x44: if (at == 0 && in <= 1) analog = in; if (at == 1) locked = (in & 3) == 3; break;
+  case 0x46: if (at == 0 && in <= 1) { const u8 use[2][4] = {{1, 2, 0, 10}, {1, 1, 1, 20}}; std::copy_n(use[in], 4, reply + 2); } break;
+  case 0x48: if (at == 0) reply[4] = in <= 1; break;
+  case 0x4c: if (at == 0) reply[3] = in == 0 ? 4 : in == 1 ? 7 : 0; break;
+  case 0x4d: map[at] = in; if (at == 5) { auto has = [&](u8 m) { return std::find(map, map + 6, m) != map + 6; }; motor(has(0) ? small : 0, has(1) ? large : 0); } break;   // all 255 turns the motors off, as in psx-spx; ares takes it as a question
+  }
+  return out;
+}
+
 u8 Serial::exchange(u8 in, bool& more) {
   more = false; u32 port = control >> 13 & 1, n = step++;
-  if (n == 0) { device = in; if (in == 0x01 && connected[port]) more = true; if (in == 0x81 && cards[port]) more = true; if (!more) device = 0; return 0xff; }
+  if (n == 0) { if (connected[port]) pads[port].select(); else pads[port].off(); device = in; if (in == 0x01 && connected[port]) more = true; if (in == 0x81 && cards[port]) more = true; if (!more) device = 0; return 0xff; }
   if (device == 0x01) {
-    more = n < 4; switch (n) { case 1: if (in != 0x42) { more = false; device = 0; } return 0x41; case 2: return 0x5a; case 3: return (u8)buttons[port]; case 4: return u8(buttons[port] >> 8); }
-    return 0xff;
+    const u8 out = pads[port].exchange(n, in, buttons[port], more); if (!more) device = 0; return out;
   }
   if (device == 0x81) return cards[port]->exchange(n, in, more);
   return 0xff;
@@ -292,6 +325,7 @@ void Serial::write(u32 reg, u32 v) {
   }
 }
 void Serial::advance(u32 cycles) {
+  for (auto& p : pads) p.advance(cycles);
   if (ackPulse > 0 && (ackPulse -= (s32)cycles) <= 0) ack = false;
   if (ackTimer > 0 && (ackTimer -= (s32)cycles) <= 0) { ack = true; ackPulse = 68; if (control & 0x1000 && !irq) { irq = true; irqEdge = true; } }
   if (transferTimer > 0 && (transferTimer -= (s32)cycles) <= 0) { bool more; ack = false; rx = exchange(tx, more); full = true; if (more) ackTimer = device == 0x81 ? 170 : 338; }

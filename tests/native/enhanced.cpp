@@ -34,6 +34,26 @@ u32 television(Gpu& gpu, Enhanced& e) {
   }
   return bad;
 }
+// A film with a step between its blocks and squares of colour, beside a real edge. The same pixels are no film when the decoder rests.
+u32 films(Gpu& gpu, Enhanced& e) {
+  u32 bad = 0; u64 decoded = 1; const bool was = e.blend; e.blend = true; e.decoded = &decoded;
+  auto look = [&](bool working, u32 x0, u32 y0, Frame& f) {
+    for (int n = 0; n < 12; n++) e.present(false, Tv::Off);            // what was decoded before is forgotten
+    gpu.gp0(0xe3000000); gpu.gp0(0xe4000000 | 1023 | 511 << 10); gpu.gp0(0xe5000000); gpu.gp0(0xe6000000); gpu.gp0(0x60000000); gpu.gp0(x0 | y0 << 16); gpu.gp0(320 | 240 << 16);   // a shape, so that nothing of the last film is left
+    if (working) decoded++;
+    gpu.gp0(0xa0000000); gpu.gp0(x0 | y0 << 16); gpu.gp0(320 | 240 << 16); u32 word = 0;
+    for (u32 y = 0; y < 240; y++) for (u32 x = 0; x < 320; x++) { u32 v = x >= 200 ? 28 : (x >> 3 & 1) + 12, c = v | v << 5 | v << 10; if (y >= 120 && x < 200) c = 16 | 16 << 5 | (16 + (x >> 1 & 1) * 2) << 10; word = word >> 16 | c << 16; if (x & 1) gpu.gp0(word); }
+    return e.capture(f, {x0, y0, 320, 240, false, false}, 320, 240, false);
+  };
+  auto at = [](const Frame& f, u32 x, u32 y, int k) { return int(f.pixels[y * 320 + x] >> k & 255); };
+  for (u32 x0 : {0u, 325u}) for (bool working : {true, false}) {
+    Frame f; if (!look(working, x0, 5, f)) return 1; int step = 0, squares = 0;
+    for (u32 x = 24; x < 160; x++) { step = std::max(step, std::abs(at(f, x + 1, 60, 8) - at(f, x, 60, 8))); squares = std::max(squares, std::abs(at(f, x + 1, 180, 0) - at(f, x, 180, 0))); }
+    const int edge = at(f, 201, 60, 8) - at(f, 198, 60, 8); const bool ok = edge > 90 && (working ? step <= 4 && squares <= 10 : step >= 7 && squares >= 14);
+    if (!ok) { bad++; printf("film %d at %u: step between blocks %d, between colours %d, real edge %d\n", working, x0, step, squares, edge); }
+  }
+  e.decoded = nullptr; e.blend = was; return bad;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -45,7 +65,10 @@ int main(int argc, char** argv) {
   const bool blend = scale & 1;
   Gpu gpu; auto e = Enhanced::create(gpu, nullptr, scale, driver, error); if (!e) { printf("skipped: %s\n", error.c_str()); return 77; }
   e->blend = blend;
+  // Edges on whole pixels have nothing to smooth, so the comparison is the same. Every other time the way of drawing changes between rounds.
+  const std::string edges = argc > 4 ? argv[4] : "original"; if (edges != "original" && !e->edges(true)) { printf("skipped: %s\n", SDL_GetError()); return 77; }
   for (u32 round = 0; round < rounds; round++) {
+    if (edges == "changing" && round && !e->edges(!e->smoothEdges())) return 1;
     std::mt19937 engine(round); auto random = [&] { return u32(engine()); }; auto r = [&](u32 n) { return random() % n; }; char log[256]; std::vector<std::string> done;
     auto send = [&](std::initializer_list<u32> words) { std::string s; for (u32 w : words) { gpu.gp0(w); snprintf(log, sizeof log, "%08x ", w); s += log; } done.push_back(s); };
     auto upload = [&](u32 x, u32 y, u32 w, u32 h) { send({0xa0000000, x | y << 16, w | h << 16}); u32 a = random(); for (u32 i = 0; i < (w * h + 1) / 2; i++) { a = a * 69069 + 12345; u32 v = a ^ a >> 13; gpu.gp0(r(8) ? v : v & 0xffff0000); } };
@@ -83,5 +106,5 @@ int main(int argc, char** argv) {
     if (inexact) printf("  shown original: %u pixels differ, first %u,%u is %06x from %04x\n", inexact, at % 1024, at / 1024, o.pixels[at] & 0xffffff, gpu.vram[at]);
   }
   printf("%s, %s textures: %u of %u rounds differ\n", e->describe().c_str(), blend ? "smooth" : "original", bad, rounds);
-  u32 wrong = television(gpu, *e); printf("television: %u differences\n", wrong); bad += wrong; e.reset(); SDL_Quit(); return bad ? 1 : 0;
+  u32 wrong = television(gpu, *e); printf("television: %u differences\n", wrong); bad += wrong; wrong = films(gpu, *e); printf("films: %u differences\n", wrong); bad += wrong; e.reset(); SDL_Quit(); return bad ? 1 : 0;
 }

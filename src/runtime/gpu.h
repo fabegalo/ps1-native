@@ -9,7 +9,7 @@ struct Frame { u32 width = 0, height = 0; std::vector<u32> pixels; };   // 0xAAR
 // so video memory, timing and everything the game can read stay the original's.
 struct Follower {
   struct Vertex { float x, y, w, r, g, b, u, v; };                       // video memory pixels, colour 0-255
-  struct Draw { u32 page, window, clut, mask; s32 left, top, right, bottom; bool textured, raw, semi, flat, dithered; };
+  struct Draw { u32 page, window, clut, mask; s32 left, top, right, bottom; bool textured, raw, semi, flat, dithered, placed = false; };   // placed: the geometry unit put it there
   virtual ~Follower() = default;
   virtual void triangle(const Draw&, const Vertex (&)[3]) = 0;           // before the original draws it
   virtual void quad(const Draw&, const Vertex (&)[4]) = 0;               // rectangles and lines: texels are exact, never stretched

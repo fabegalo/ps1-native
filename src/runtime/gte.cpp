@@ -94,12 +94,12 @@ struct Unit {
     if (z < 0 || z > 0xffff) flag |= 1u << 18;
     g.d[16] = g.d[17]; g.d[17] = g.d[18]; g.d[18] = g.d[19]; g.d[19] = (u32)std::clamp(z, 0, 0xffff);
     s64 q = divide((u16)g.c[26], g.d[19]);
-    s32 x = screen(check(0, q * low(g.d[9]) + (s32)g.c[24]), 14);
+    s32 x = screen(check(0, (q * low(g.d[9]) * g.across >> 12) + (s32)g.c[24]), 14);
     s32 y = screen(check(0, q * low(g.d[10]) + (s32)g.c[25]), 13);
     g.d[12] = g.d[13]; g.d[13] = g.d[14]; g.d[14] = (u16)x | (u32)y << 16;
     if (g.precise && sf && z > 0 && z <= 0xffff && !(flag & (1u << 13 | 1u << 14 | 1u << 17 | 1u << 23 | 1u << 24))) {
       // The same projection without rounding, which also drops a part of the position before dividing.
-      double scale = double((u16)g.c[26]) / double(p.z), fx = (s32)g.c[24] / 65536.0 + double(p.x) * scale, fy = (s32)g.c[25] / 65536.0 + double(p.y) * scale;
+      double scale = double((u16)g.c[26]) / double(p.z), fx = (s32)g.c[24] / 65536.0 + double(p.x) * scale * g.across / 4096, fy = (s32)g.c[25] / 65536.0 + double(p.y) * scale;
       g.precise->add(g.d[14], std::clamp(float(fx), float(x) - 1, float(x) + 2), std::clamp(float(fy), float(y) - 1, float(y) + 2), float(double(p.z) / 4096), !(g.c[5] | g.c[6] | g.c[7]) && !((v.x | v.y | v.z) & 7));
     }
     flag |= earlier;

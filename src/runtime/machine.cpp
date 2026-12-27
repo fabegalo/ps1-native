@@ -50,7 +50,7 @@ void Machine::reset() {
   static_cast<Core&>(*this) = Core{}; ram = memory.data(); codePages = pages.data(); host = &Table;
   std::fill(memory.begin(), memory.end(), 0); std::fill(scratch.begin(), scratch.end(), 0); std::fill(pages.begin(), pages.end(), 0); std::fill(table.begin(), table.end(), nullptr);
   gte = {}; gpu = {}; mdec = {}; spu = {}; videoLeft[0] = videoLeft[1] = 0; Disc* disc = cdrom.disc; std::string* trace = cdrom.trace; cdrom = {}; cdrom.disc = disc; cdrom.trace = trace;
-  Serial fresh; for (int i = 0; i < 2; i++) { fresh.cards[i] = serial.cards[i]; fresh.connected[i] = serial.connected[i]; } serial = fresh;
+  Serial fresh; for (int i = 0; i < 2; i++) { fresh.cards[i] = serial.cards[i]; fresh.connected[i] = serial.connected[i]; fresh.pads[i] = serial.pads[i]; } serial = fresh;
   for (auto& t : timers) t = {};
   memset(control, 0, sizeof control); memset(dma, 0, sizeof dma); memset(dmaDone, 0, sizeof dmaDone);
   istat = imask = cacheControl = dicr = line = samplePhase = romWait = 0; dpcr = 0x07654321; synced = nextEvent = linePhase = 0; vblank = odd = spuLine = gpuLine = false;

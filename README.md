@@ -71,23 +71,28 @@ Code that a game builds or decompresses in memory is not on the disc in a readab
 | Cross, circle, square, triangle | Z, X, A, S |
 | L1, R1, L2, R2 | Q, W, 1, 2 |
 | Start, select | Enter, Backspace |
+| Analog button: sticks on or off | F3 |
 | Open lid, or close it with the disc inside | F10 |
 | Change to the next disc of the game | F9 |
 | Fullscreen, quit | F11, Esc |
 | Tube television: composite cable, RGB cable, off | F7 |
+| Widescreen in Enhanced | F5 |
 | Smooth textures in Enhanced | F6 |
+| Smooth edges in Enhanced | F4 |
 | Compare Enhanced with the original picture | F8 |
 
-The first gamepad is controller 1, together with the keyboard. A second gamepad is controller 2, and can be plugged in or out while playing. Both work as the original digital controller; the analog one and vibration are not done.
+The first gamepad is controller 1, together with the keyboard. A second gamepad is controller 2, and can be plugged in or out while playing. Both are DualShocks, with sticks and vibration, in Fidelity and in Enhanced. As on the original, the sticks start off: many games turn them on by themselves, and for the others press F3 or the button in the middle of the gamepad (the maker's sign or the touch pad). While they are off, the left stick works as the directions. Vibration can be turned off in **Settings**, or with `-- --rumble off`. `-- --pads digital` gives the first controller of the console, which had only buttons.
 
 Memory cards are kept in `.local/cards`.
 
 ## Picture
 
 - **Fidelity** is the original picture and the default.
-- **Enhanced** draws the game's own commands again on your graphics card, at 2, 4 or 8 times the original resolution and in 24-bit colour without dots. Shapes no longer tremble and textures no longer bend in perspective. Textures, letters and drawings are smoothed instead of showing as blocks; that can be turned off with F6 or in **Settings**. Films keep their original detail. The game, its speed and its saves are the same in both.
+- **Enhanced** draws the game's own commands again on your graphics card, at 2, 4 or 8 times the original resolution and in 24-bit colour without dots. Shapes no longer tremble and textures no longer bend in perspective. Textures, letters and drawings are smoothed instead of showing as blocks; that can be turned off with F6 or in **Settings**. The edges of shapes, and of leaves, fences and letters inside a texture, are smoothed too, with F4 to turn it off, which also saves graphics memory. Films lose the blocks and coloured squares of their compression, but keep the console's resolution. The game, its speed and its saves are the same in both.
 
-Choose it under **Settings** in the launcher, or append `-- --gpu enhanced --scale 4`, with `--textures original` to keep the blocks. The picture stays 4:3. If the graphics card cannot be used, the game says so and starts with the original picture.
+Choose it under **Settings** in the launcher, or append `-- --gpu enhanced --scale 4`, with `--textures original` to keep the blocks and `--edges original` to keep the stairs along edges. If the graphics card cannot be used, the game says so and starts with the original picture.
+
+**Widescreen** shows more to both sides of 3D scenes in Enhanced, in 16:9 or 21:9. Choose it under **Settings**, press F5 while playing, or append `--aspect 16:9` to the Enhanced options. Menus, films and flat games stay 4:3. Letters and maps over a scene get wider with it. Some games, such as Crash Bandicoot, only draw what a 4:3 screen shows; they go back to 4:3 by themselves, and F5 insists. This is the only option that changes what a game calculates, so it is off until you choose it.
 
 **Tube television** shows either picture as an old set did. It rebuilds the signal of the cable, then the lines, the coloured stripes, the glow and the curve of the tube. A composite cable (yellow plug) blends the console's dots and leaves colour fringes on small letters, and an RGB cable is sharper. Choose it under **Settings**, press F7 while playing, or append `-- --tv composite` or `-- --tv rgb`. It needs a graphics card and looks best in full screen, because small windows have no room for the lines and stripes.
 

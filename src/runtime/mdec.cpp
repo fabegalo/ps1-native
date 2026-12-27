@@ -49,7 +49,7 @@ void Mdec::finish() {
 }
 void Mdec::pump() {
   if (!active || !idle()) return;
-  if (macroblock()) { busy = BlockCycles * (command >> 28 & 1 ? 6 : 1); if (inAt > 4096) { in.erase(in.begin(), in.begin() + (std::ptrdiff_t)inAt); inAt = 0; } }
+  if (macroblock()) { decoded++; busy = BlockCycles * (command >> 28 & 1 ? 6 : 1); if (inAt > 4096) { in.erase(in.begin(), in.begin() + (std::ptrdiff_t)inAt); inAt = 0; } }
   else if (!left) finish();
 }
 bool Mdec::advance(u32 cycles) {

@@ -1,12 +1,13 @@
 #include "enhanced.h"
 #include "shaders/compiled.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 
 namespace {
 constexpr u32 Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 1u << 12, OnlySemi = 1u << 13, Restore = 1u << 14, Semi = 1u << 15, Copied = 1u << 31;
-constexpr u32 Dithered = 1u << 20, Smooth = 1u << 21;     // beside the texture window
+constexpr u32 Dithered = 1u << 20, Smooth = 1u << 21, Samples = 22;     // beside the texture window
 constexpr u32 Everywhere = 0xff00ff00, FirstNumber = 0x00800000, LastNumber = 0x3f7ffff0;   // the numbers are depths between 0 and 1
 constexpr SDL_Rect All{0, 0, 1024, 512};
 
@@ -30,8 +31,9 @@ Enhanced::~Enhanced() {
   if (!device) return;
   SDL_WaitForGPUIdle(device);
   for (auto* p : pipelines) SDL_ReleaseGPUGraphicsPipeline(device, p);
-  for (auto* p : {toWindow, toMemory, tubeToWindow, tubeToMemory, sending, receiving, glowing}) SDL_ReleaseGPUGraphicsPipeline(device, p);
-  for (auto* t : {memory, picture, mask, before, signal, light, glow}) SDL_ReleaseGPUTexture(device, t);
+  for (auto* p : {toWindow, toMemory, tubeToWindow, tubeToMemory, sending, receiving, glowing, filming}) SDL_ReleaseGPUGraphicsPipeline(device, p);
+  for (auto* t : {memory, picture, finer, mask, before, signal, light, glow, frame}) SDL_ReleaseGPUTexture(device, t);
+  for (auto* s : {drawPoint, drawPixel}) SDL_ReleaseGPUShader(device, s);
   SDL_ReleaseGPUSampler(device, nearest); SDL_ReleaseGPUSampler(device, smooth);
   SDL_ReleaseGPUBuffer(device, points); SDL_ReleaseGPUTransferBuffer(device, pointsOut); SDL_ReleaseGPUTransferBuffer(device, pixelsOut);
   if (window) SDL_ReleaseWindowFromGPUDevice(device, window);
@@ -57,33 +59,20 @@ bool Enhanced::start(const std::string& driver, std::string& error) {
     i.num_samplers = textures; i.num_uniform_buffers = uniforms; return SDL_CreateGPUShader(device, &i);
   };
   #define CODE(name) {name##_spv, sizeof name##_spv}, {name##_dxbc, sizeof name##_dxbc}, {name##_metal, sizeof name##_metal}
-  SDL_GPUShader *pv = shader(CODE(picture_vert), 0, 0), *pf = shader(CODE(picture_frag), 2, 0), *sv = shader(CODE(screen_vert), 0, 0), *sf = shader(CODE(screen_frag), 2, 1),
-    *gf = shader(CODE(signal_frag), 2, 1), *rf = shader(CODE(receiver_frag), 1, 1), *lf = shader(CODE(glow_frag), 1, 1), *tf = shader(CODE(tube_frag), 2, 1);
+  drawPoint = shader(CODE(picture_vert), 0, 0); drawPixel = shader(CODE(picture_frag), 2, 0);
+  SDL_GPUShader *sv = shader(CODE(screen_vert), 0, 0), *sf = shader(CODE(screen_frag), 2, 1),
+    *gf = shader(CODE(signal_frag), 2, 1), *rf = shader(CODE(receiver_frag), 1, 1), *lf = shader(CODE(glow_frag), 1, 1), *tf = shader(CODE(tube_frag), 2, 1), *ff = shader(CODE(film_frag), 2, 1);
   #undef CODE
-  bool ok = pv && pf && sv && sf && gf && rf && lf && tf;
+  bool ok = drawPoint && drawPixel && sv && sf && gf && rf && lf && tf && ff;
 
-  const SDL_GPUVertexBufferDescription buffer{0, sizeof(Point), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
-  const SDL_GPUVertexAttribute inputs[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, x)}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, r)},
-    {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Point, u)}, {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT4, offsetof(Point, how)}};
-  for (u32 n = 0; ok && n < Pipelines; n++) {
-    SDL_GPUColorTargetDescription target{SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, {}}; auto& b = target.blend_state; b.enable_blend = true;
-    b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE; b.dst_color_blendfactor = n & Subtract ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_SRC_ALPHA; b.color_blend_op = n & Subtract ? SDL_GPU_BLENDOP_REVERSE_SUBTRACT : SDL_GPU_BLENDOP_ADD;
-    b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE; b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO; b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    b.enable_color_write_mask = n == MaskOnly; b.color_write_mask = 0;
-    SDL_GPUGraphicsPipelineCreateInfo i{}; i.vertex_shader = pv; i.fragment_shader = pf; i.vertex_input_state = {&buffer, 1, inputs, 4}; i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    i.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL; i.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE; i.rasterizer_state.enable_depth_clip = true;
-    i.depth_stencil_state.enable_depth_test = i.depth_stencil_state.enable_depth_write = true; i.depth_stencil_state.compare_op = n < MaskOnly && n & Checked ? SDL_GPU_COMPAREOP_LESS_OR_EQUAL : SDL_GPU_COMPAREOP_ALWAYS;
-    i.target_info.color_target_descriptions = &target; i.target_info.num_color_targets = 1; i.target_info.has_depth_stencil_target = true; i.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    ok = (pipelines[n] = SDL_CreateGPUGraphicsPipeline(device, &i)) != nullptr;
-  }
   auto screenPipeline = [&](SDL_GPUShader* fragment, SDL_GPUTextureFormat format) {
     SDL_GPUColorTargetDescription target{format, {}}; SDL_GPUGraphicsPipelineCreateInfo i{}; i.vertex_shader = sv; i.fragment_shader = fragment; i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     i.target_info.color_target_descriptions = &target; i.target_info.num_color_targets = 1; return SDL_CreateGPUGraphicsPipeline(device, &i);
   };
   constexpr auto Exact = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, Wide = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-  if (ok) ok = (toMemory = screenPipeline(sf, Exact)) && (tubeToMemory = screenPipeline(tf, Exact)) && (sending = screenPipeline(gf, Wide)) && (receiving = screenPipeline(rf, Wide)) && (glowing = screenPipeline(lf, Wide));
+  if (ok) ok = (toMemory = screenPipeline(sf, Exact)) && (tubeToMemory = screenPipeline(tf, Exact)) && (sending = screenPipeline(gf, Wide)) && (receiving = screenPipeline(rf, Wide)) && (glowing = screenPipeline(lf, Wide)) && (filming = screenPipeline(ff, Wide));
   if (ok && window) { auto format = SDL_GetGPUSwapchainTextureFormat(device, window); ok = (toWindow = screenPipeline(sf, format)) && (tubeToWindow = screenPipeline(tf, format)); }
-  for (auto* s : {pv, pf, sv, sf, gf, rf, lf, tf}) if (s) SDL_ReleaseGPUShader(device, s);
+  for (auto* s : {sv, sf, gf, rf, lf, tf, ff}) if (s) SDL_ReleaseGPUShader(device, s);
   if (!ok) return failed("cannot prepare the enhanced picture");
 
   auto texture = [&](SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, u32 w, u32 h) { SDL_GPUTextureCreateInfo i{}; i.format = format; i.usage = usage; i.width = w; i.height = h; i.layer_count_or_depth = i.num_levels = 1; return SDL_CreateGPUTexture(device, &i); };
@@ -91,15 +80,50 @@ bool Enhanced::start(const std::string& driver, std::string& error) {
   constexpr auto Both = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
   picture = texture(Exact, Both, 1024 * scale, 512 * scale);
   before = texture(Exact, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1024 * scale, 512 * scale);
-  mask = texture(SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, 1024 * scale, 512 * scale);
-  signal = texture(Wide, Both, 1024, 576); light = texture(Wide, Both, 1024, 576); glow = texture(Wide, Both, 160, 120);
+  signal = texture(Wide, Both, 1024, 576); light = texture(Wide, Both, 1024, 576); glow = texture(Wide, Both, 160, 120); frame = texture(Wide, Both, 1024, 576);
   SDL_GPUSamplerCreateInfo s{}; nearest = SDL_CreateGPUSampler(device, &s); s.min_filter = s.mag_filter = SDL_GPU_FILTER_LINEAR; smooth = SDL_CreateGPUSampler(device, &s);
-  if (!memory || !picture || !before || !mask || !signal || !light || !glow || !nearest || !smooth) return failed("not enough graphics memory for the enhanced picture");
+  if (!memory || !picture || !before || !targets(1) || !signal || !light || !glow || !frame || !nearest || !smooth) return failed("not enough graphics memory for the enhanced picture");
   newStep(); return true;
 }
 
+// What the commands are drawn with and on. Everything stays as it was when the card cannot do it.
+bool Enhanced::targets(u32 count) {
+  const auto rate = count >= 4 ? SDL_GPU_SAMPLECOUNT_4 : count == 2 ? SDL_GPU_SAMPLECOUNT_2 : SDL_GPU_SAMPLECOUNT_1;
+  SDL_GPUGraphicsPipeline* made[Pipelines]{}; SDL_GPUTexture *newMask = nullptr, *newFiner = nullptr;
+  auto give = [&] { for (auto* p : made) SDL_ReleaseGPUGraphicsPipeline(device, p); SDL_ReleaseGPUTexture(device, newMask); SDL_ReleaseGPUTexture(device, newFiner); return false; };
+  for (auto format : {SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_D32_FLOAT}) if (count > 1 && !SDL_GPUTextureSupportsSampleCount(device, format, rate)) return false;
+  const SDL_GPUVertexBufferDescription buffer{0, sizeof(Point), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
+  const SDL_GPUVertexAttribute inputs[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, x)}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, r)},
+    {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Point, u)}, {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT4, offsetof(Point, how)}};
+  for (u32 n = 0; n < Pipelines; n++) {
+    SDL_GPUColorTargetDescription target{SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, {}}; auto& b = target.blend_state; b.enable_blend = true;
+    b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE; b.dst_color_blendfactor = n & Subtract ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_SRC_ALPHA; b.color_blend_op = n & Subtract ? SDL_GPU_BLENDOP_REVERSE_SUBTRACT : SDL_GPU_BLENDOP_ADD;
+    b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE; b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO; b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    b.enable_color_write_mask = n == MaskOnly; b.color_write_mask = 0;
+    SDL_GPUGraphicsPipelineCreateInfo i{}; i.vertex_shader = drawPoint; i.fragment_shader = drawPixel; i.vertex_input_state = {&buffer, 1, inputs, 4}; i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    i.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL; i.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE; i.rasterizer_state.enable_depth_clip = true;
+    i.depth_stencil_state.enable_depth_test = i.depth_stencil_state.enable_depth_write = true; i.depth_stencil_state.compare_op = n < MaskOnly && n & Checked ? SDL_GPU_COMPAREOP_LESS_OR_EQUAL : SDL_GPU_COMPAREOP_ALWAYS;
+    i.target_info.color_target_descriptions = &target; i.target_info.num_color_targets = 1; i.target_info.has_depth_stencil_target = true; i.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    i.multisample_state.sample_count = rate; if (!(made[n] = SDL_CreateGPUGraphicsPipeline(device, &i))) return give();
+  }
+  auto texture = [&](SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) { SDL_GPUTextureCreateInfo i{}; i.format = format; i.usage = usage; i.width = 1024 * scale; i.height = 512 * scale; i.layer_count_or_depth = i.num_levels = 1; i.sample_count = rate; return SDL_CreateGPUTexture(device, &i); };
+  if (!(newMask = texture(SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) || (count > 1 && !(newFiner = texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET)))) return give();
+  for (u32 n = 0; n < Pipelines; n++) std::swap(made[n], pipelines[n]);
+  std::swap(newMask, mask); std::swap(newFiner, finer); samples = count; give(); return true;
+}
+
+bool Enhanced::edges(bool smooth) {
+  // At 8 times the picture is made smaller to fit most screens, which already blends the edges, and four samples would need a gigabyte.
+  if (gpu.follower != this || smooth == (samples > 1)) return true;
+  if (auto* commands = SDL_AcquireGPUCommandBuffer(device)) { run(commands); SDL_SubmitGPUCommandBuffer(commands); }
+  bool ok = false; if (!smooth) ok = targets(1); else for (u32 n = scale > 4 ? 2 : 4; n > 1 && !ok; n /= 2) ok = targets(n);
+  if (!ok) return false;
+  // The new surfaces start with the picture of before, and with the mask bits of the original memory.
+  fresh = true; sample(0, 0, 1024, 512); copies.push_back({0, 0, 1024, 512}); Tiles was; SDL_memcpy(was, dirty, sizeof was); whole(Restore | Copied, 0, 0, 1024, 512, 0, 0, 0, 0); SDL_memcpy(dirty, was, sizeof was); return true;
+}
+
 std::string Enhanced::describe() const {
-  return (gpu.follower == this ? "enhanced " + std::to_string(scale) + "x on " : std::string("original on ")) + SDL_GetGPUDeviceDriver(device);
+  return (gpu.follower == this ? "enhanced " + std::to_string(scale) + (samples > 1 ? "x with " + std::to_string(samples) + " samples on " : "x on ") : std::string("original on ")) + SDL_GetGPUDeviceDriver(device);
 }
 
 void Enhanced::newStep() {
@@ -159,14 +183,14 @@ void Enhanced::emit(const Draw& d, Point* p, u32 count, u32 limits, u32 filter) 
   s32 l = std::max(d.left, (s32)std::floor(x0)), t = std::max(d.top, (s32)std::floor(y0)), r = std::min(d.right + 1, (s32)std::ceil(x1)), b = std::min(d.bottom + 1, (s32)std::ceil(y1));
   if (r <= l || b <= t) return;
   if (d.textured) sampleTexture(d, limits & 255, limits >> 16 & 255, limits >> 8 & 255, limits >> 24);
-  touch({l, t, r - l, b - t}); drawn++;
+  touch({l, t, r - l, b - t}); drawn++; rows((u32)t, u32(b - t), [&](u32 n) { const u64 m = columns((u32)l, u32(r - l)); shapes[n] |= m; film[n] &= ~m; });
   if (d.mask & 2) number++;
   const u32 kind = d.page >> 5 & 3, check = d.mask & 2 ? Checked : 0;
   const u32 flags = (d.page & 0x1ff) | (d.textured ? Textured : 0) | (d.raw ? Raw : 0) | (d.mask & 1 ? SetMask : 0) | (d.semi ? Semi : 0) | (d.clut & 0x7fff) << 16;
   const SDL_Rect clip{d.left, d.top, d.right + 1 - d.left, d.bottom + 1 - d.top};
   // Small steps of a flat translucent colour do nothing on the original, and games repeat them on the same picture.
   for (u32 i = 0; i < count; i++) if (d.semi && d.flat && !d.textured) for (float* c : {&p[i].r, &p[i].g, &p[i].b}) *c = float(u32(*c) & 0xf8);
-  auto put = [&](u32 pipeline, u32 extra) { for (u32 i = 0; i < count; i++) { p[i].how[0] = flags | extra; p[i].how[1] = d.window | (d.dithered ? Dithered : 0) | filter; p[i].how[2] = limits; p[i].how[3] = number; } add(pipeline, clip, p, count); };
+  auto put = [&](u32 pipeline, u32 extra) { for (u32 i = 0; i < count; i++) { p[i].how[0] = flags | extra; p[i].how[1] = d.window | (d.dithered ? Dithered : 0) | filter | (filter && samples > 1 ? samples / 2 << Samples : 0); p[i].how[2] = limits; p[i].how[3] = number; } add(pipeline, clip, p, count); };
   if (!d.semi || kind != 2) return put(check, 0);
   // Subtraction needs its own blending. Texels without the translucent bit are drawn first; the two never meet.
   if (d.textured) put(check, OnlyOpaque);
@@ -174,6 +198,7 @@ void Enhanced::emit(const Draw& d, Point* p, u32 count, u32 limits, u32 filter) 
 }
 
 void Enhanced::triangle(const Draw& d, const Vertex (&v)[3]) {
+  wide.triangle(d, v);
   float area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y); if (area == 0) return;
   Point p[3]; u32 limits = Everywhere; float su = 0, sv = 0; bool soft = false;
   if (d.textured) {
@@ -207,6 +232,7 @@ void Enhanced::triangle(const Draw& d, const Vertex (&v)[3]) {
 }
 
 void Enhanced::quad(const Draw& d, const Vertex (&v)[4]) {
+  wide.quad(d, v);
   Point p[6]; const int order[] = {0, 1, 2, 1, 2, 3};
   for (int i = 0; i < 6; i++) { auto& s = v[order[i]]; p[i] = {s.x, s.y, 1, s.r, s.g, s.b, s.u, s.v, {}}; }
   u32 limits = Everywhere, filter = 0;
@@ -214,18 +240,29 @@ void Enhanced::quad(const Draw& d, const Vertex (&v)[4]) {
   emit(d, p, 6, limits, filter);
 }
 
+// Notes areas that hold pixels written by the game itself, a film or not. Only tiles that are covered all over change.
+void Enhanced::settled(u32 x, u32 y, u32 w, u32 h, bool isFilm) {
+  pieces(x, y, w, h, [&](u32 px, u32 py, u32 pw, u32 ph, u32, u32) {
+    const u32 l = (px + 15) >> 4, r = (px + pw) >> 4, t = (py + 15) >> 4, b = (py + ph) >> 4; if (l >= r || t >= b) return;
+    const u64 m = columns(l * 16, (r - l) * 16); for (u32 n = t; n < b; n++) { shapes[n] &= ~m; film[n] = isFilm ? film[n] | m : film[n] & ~m; }
+  });
+}
+
 // An upright rectangle taken from the original memory, from the picture before a copy, or of one colour.
 void Enhanced::whole(u32 flags, u32 x, u32 y, u32 w, u32 h, u32 sx, u32 sy, u32 bits, u32 color, u32 pipeline) {
   touch({(s32)x, (s32)y, (s32)w, (s32)h}); if (bits & 2) number++;
-  Point p[6];
+  Point p[6]; const bool within = blend && flags == Restore && (w > 1 || h > 1);     // blended between its pixels
   for (int i = 0; i < 6; i++) { const int k = "\0\1\2\1\2\3"[i]; float a = k & 1 ? float(w) : 0, b = k & 2 ? float(h) : 0;
-    p[i] = {float(x) + a, float(y) + b, 1, float(color & 255), float(color >> 8 & 255), float(color >> 16 & 255), float(sx) + a, float(sy) + b, {flags | (bits & 1 ? SetMask : 0), 0, Everywhere, number}}; }
+    p[i] = {float(x) + a, float(y) + b, 1, float(color & 255), float(color >> 8 & 255), float(color >> 16 & 255), float(sx) + a, float(sy) + b, {flags | (bits & 1 ? SetMask : 0), within ? sx | (sx + w - 1) << 16 : 0, within ? sy | (sy + h - 1) << 16 : Everywhere, number}}; }
   add(pipeline | (bits & 2 ? Checked : 0), All, p, 6);
 }
 
-void Enhanced::fill(u32 x, u32 y, u32 w, u32 h, u32 color) { pieces(x, y, w, h, [&](u32 px, u32 py, u32 pw, u32 ph, u32, u32) { whole(0, px, py, pw, ph, 0, 0, 0, color); }); }
+void Enhanced::fill(u32 x, u32 y, u32 w, u32 h, u32 color) { wide.fill(x, y, w, h); settled(x, y, w, h, false); pieces(x, y, w, h, [&](u32 px, u32 py, u32 pw, u32 ph, u32, u32) { whole(0, px, py, pw, ph, 0, 0, 0, color); }); }
 
 void Enhanced::written(u32 x, u32 y, u32 w, u32 h, u32 bits) {
+  wide.flat(x, y, w, h);
+  if (decoded && *decoded != lastDecoded) lastDecoded = *decoded, decodedAt = shown;
+  const bool isFilm = shown - decodedAt < 8; settled(x, y, w, h, isFilm); if (isFilm && w >= 8 && h >= 8) gridX = (s32)x, gridY = (s32)y;
   pieces(x, y, w, h, [&](u32 px, u32 py, u32 pw, u32 ph, u32, u32) { rows(py, ph, [&](u32 r) { dirty[r] |= columns(px, pw); }); });
   pieces(x, y, w, h, [&](u32 px, u32 py, u32 pw, u32 ph, u32, u32) {
     sample(px, py, pw, ph); Tiles was; SDL_memcpy(was, dirty, sizeof was); whole(Restore, px, py, pw, ph, px, py, bits, 0);
@@ -234,6 +271,10 @@ void Enhanced::written(u32 x, u32 y, u32 w, u32 h, u32 bits) {
 }
 
 void Enhanced::copy(u32 sx, u32 sy, u32 dx, u32 dy, u32 w, u32 h, u32 bits) {
+  wide.copy(sx, sy, dx, dy, w, h);
+  const u32 row = (sy + h / 2 & 511) >> 4, column = (sx + w / 2 & 1023) >> 4;    // the copy is what the middle of its source is
+  if (shapes[row] >> column & 1) pieces(dx, dy, w, h, [&](u32 x, u32 y, u32 pw, u32 ph, u32, u32) { rows(y, ph, [&](u32 r) { shapes[r] |= columns(x, pw); film[r] &= ~columns(x, pw); }); });
+  else { const bool isFilm = film[row] >> column & 1; settled(dx, dy, w, h, isFilm); if (isFilm) gridX += s32(dx) - s32(sx), gridY += s32(dy) - s32(sy); }
   bool late = false; pieces(sx, sy, w, h, [&](u32 x, u32 y, u32 pw, u32 ph, u32, u32) { rows(y, ph, [&](u32 r) { late |= (painted[r] & columns(x, pw)) != 0; }); });
   if (late) newStep();                       // the copied picture must be finished first
   size_t was = step.size();
@@ -264,7 +305,7 @@ bool Enhanced::run(SDL_GPUCommandBuffer* commands) {
       SDL_EndGPUCopyPass(pass);
     }
     if (from.batches == to.batches && !fresh) continue;
-    SDL_GPUColorTargetInfo color{}; color.texture = picture; color.load_op = fresh ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD; color.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUColorTargetInfo color{}; color.texture = finer ? finer : picture; if (finer) color.resolve_texture = picture; color.load_op = fresh ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD; color.store_op = finer ? SDL_GPU_STOREOP_RESOLVE_AND_STORE : SDL_GPU_STOREOP_STORE;
     SDL_GPUDepthStencilTargetInfo depth{}; depth.texture = mask; depth.clear_depth = 1; depth.load_op = color.load_op; depth.store_op = SDL_GPU_STOREOP_STORE; depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE; depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth); fresh = false; steps++;
     SDL_GPUViewport view{0, 0, float(1024 * scale), float(512 * scale), 0, 1}; SDL_SetGPUViewport(pass, &view);
@@ -281,16 +322,24 @@ bool Enhanced::run(SDL_GPUCommandBuffer* commands) {
   return ok;
 }
 
+// Whether the displayed area is a picture that the game wrote itself, with no shapes to draw again, and is best read from the original memory.
+Enhanced::Still Enhanced::kindOf(const Gpu::Display& d) const {
+  if (gpu.follower != this || !blend || d.width > 1024 || d.height > 576) return Still::No;
+  u32 all = 0, drawnTiles = 0, films = 0; auto count = [](u64 v) { return (u32)std::popcount(v); };
+  pieces(d.x, d.y, d.deep ? (d.width * 3 + 1) / 2 : d.width, d.height, [&](u32 x, u32 y, u32 w, u32 h, u32, u32) { const u64 m = columns(x, w); rows(y, h, [&](u32 n) { all += count(m); drawnTiles += count(m & shapes[n]); films += count(m & film[n]); }); });
+  const bool isFilm = films * 3 > all && (d.deep || drawnTiles * 4 < all); return isFilm ? Still::Film : d.deep ? Still::Picture : Still::No;
+}
+
 // The original picture and films in 24-bit colour are read from the original memory.
 void Enhanced::prepare(const Gpu::Display& d, bool original) {
   if (!d.width || !d.height || d.off) return;
   if (gpu.follower != this) for (u64& t : dirty) t = ~u64(0);          // nobody tells what changed, so all that is shown is sent again
-  if (original || d.deep) pieces(d.x, d.y, d.deep ? (d.width * 3 + 1) / 2 + 1 : d.width, d.height, [&](u32 x, u32 y, u32 w, u32 h, u32, u32) { sample(x, y, w, h); });
+  if (original || d.deep || kindOf(d) != Still::No) pieces(d.x, d.y, d.deep ? (d.width * 3 + 1) / 2 + 1 : d.width, d.height, [&](u32 x, u32 y, u32 w, u32 h, u32, u32) { sample(x, y, w, h); });
   if (number > LastNumber) { newStep(); number = FirstNumber; sample(0, 0, 1024, 512); Tiles was; SDL_memcpy(was, dirty, sizeof was); whole(Restore, 0, 0, 1024, 512, 0, 0, 0, 0, MaskOnly); SDL_memcpy(dirty, was, sizeof was); }
 }
 
 void Enhanced::screen(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* to, bool toScreen, const Gpu::Display& d, u32 w, u32 h, bool original, Tv tv) {
-  const bool visible = d.width && d.height && !d.off; float s = std::min(float(w) / 4, float(h) / 3); SDL_GPUViewport view{(float(w) - s * 4) / 2, (float(h) - s * 3) / 2, s * 4, s * 3, 0, 1}; if (!toScreen) view = {0, 0, float(w), float(h), 0, 1};
+  const bool visible = d.width && d.height && !d.off; const float shape = wide.shape(), vw = std::min(float(w), float(h) * shape), vh = vw / shape; SDL_GPUViewport view{(float(w) - vw) / 2, (float(h) - vh) / 2, vw, vh, 0, 1}; if (!toScreen) view = {0, 0, float(w), float(h), 0, 1};
   auto draw = [&](SDL_GPUTexture* target, SDL_GPUGraphicsPipeline* pipeline, const SDL_GPUViewport& v, SDL_GPUTexture* first, SDL_GPUTexture* second, SDL_GPUSampler* sampler, const void* data, u32 size) {
     SDL_GPUColorTargetInfo color{}; color.texture = target; color.clear_color = {0, 0, 0, 1}; color.load_op = SDL_GPU_LOADOP_CLEAR; color.store_op = SDL_GPU_STOREOP_STORE;
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1, nullptr);
@@ -300,10 +349,14 @@ void Enhanced::screen(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* to, bool t
     }
     SDL_EndGPURenderPass(pass);
   };
-  const float kind = d.deep ? 2.f : original ? 1.f : 0.f; const s32 area[4] = {(s32)d.x, (s32)d.y, (s32)d.width, (s32)d.height};
+  float kind = d.deep ? 2.f : original ? 1.f : 0.f; SDL_GPUTexture* from = picture; const s32 area[4] = {(s32)d.x, (s32)d.y, (s32)d.width, (s32)d.height};
+  if (const Still still = tv == Tv::Off && visible && !original ? kindOf(d) : Still::No; still != Still::No) {
+    const s32 gx = d.deep ? (gridX - (s32)d.x) * 2 / 3 : gridX - (s32)d.x; struct { s32 area[4]; float info[4]; s32 grid[4]; } u{{area[0], area[1], area[2], area[3]}, {d.deep ? 2.f : 1.f, 0, 0, 0}, {gx, gridY - (s32)d.y, still == Still::Film, 0}};
+    const SDL_GPUViewport own{0, 0, float(d.width), float(d.height), 0, 1}; draw(frame, filming, own, picture, memory, nearest, &u, sizeof u); kind = 3; from = frame;
+  }
   if (tv == Tv::Off || !visible) {
     struct { s32 area[4]; float info[4]; } u{{area[0], area[1], area[2], area[3]}, {kind, float(scale), view.w, view.h}};
-    draw(to, toScreen ? toWindow : toMemory, view, picture, memory, nearest, &u, sizeof u); return;
+    draw(to, toScreen ? toWindow : toMemory, view, from, memory, nearest, &u, sizeof u); return;
   }
   // The console makes the colour subcarrier from the clock of its pixels: 15 clocks a cycle in NTSC and 12 in PAL, with 3413 and 3406 clocks a line.
   // Softness follows the frequencies where each part has lost 3 dB: a Gaussian of deviation 0.1325 / f. A set passes about 4 MHz of brightness and 0.6 of colour.

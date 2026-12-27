@@ -1,4 +1,5 @@
 #include "session.h"
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -42,6 +43,8 @@ bool Content::attach(Machine& m, const Options& o, std::string& error) {
     tray = (u32)std::stoul(o.get("tray", "1")) - 1; if (tray >= discCount) { error = "no such disc: " + o.get("tray"); return false; }
     if (o.get("lid") != "open") m.cdrom.disc = &discs[tray];
   }
+  const std::string kind = o.get("pads", "dualshock"); if (kind != "dualshock" && kind != "digital") { error = "--pads is dualshock or digital"; return false; }
+  for (auto& p : m.serial.pads) p.plain = kind == "digital";
   for (int i = 0; i < 2; i++) {
     cardPaths[i] = o.get("card" + std::to_string(i + 1)); if (cardPaths[i].empty()) continue;
     auto& data = cards[i].data; std::ifstream f(cardPaths[i], std::ios::binary);
@@ -69,14 +72,17 @@ void Content::frame(Machine& m) {
 }
 
 bool Script::parse(const std::string& s, std::string& error) {
-  static const std::map<std::string, int> names = {{"select", 0}, {"start", 3}, {"up", 4}, {"right", 5}, {"down", 6}, {"left", 7}, {"l2", 8}, {"r2", 9}, {"l1", 10}, {"r1", 11}, {"triangle", 12}, {"circle", 13}, {"cross", 14}, {"square", 15}};
+  static const std::map<std::string, int> names = {{"select", 0}, {"l3", 1}, {"r3", 2}, {"start", 3}, {"up", 4}, {"right", 5}, {"down", 6}, {"left", 7}, {"l2", 8}, {"r2", 9}, {"l1", 10}, {"r1", 11}, {"triangle", 12}, {"circle", 13}, {"cross", 14}, {"square", 15}};
   std::stringstream in(s); std::string item;
+  static const std::map<std::string, int> axes = {{"rx", 0}, {"ry", 1}, {"lx", 2}, {"ly", 3}};
   while (std::getline(in, item, ',')) {
     auto colon = item.find(':'); std::string what = colon == item.npos ? "" : item.substr(colon + 1);
     if (what == "insert" || what == "eject") { lids.push_back({(u32)std::stoul(item), 0, what == "insert"}); continue; }
     if (what.size() == 5 && !what.compare(0, 4, "disc") && what[4] > '0' && what[4] <= '9') { lids.push_back({(u32)std::stoul(item), u32(what[4] - '0'), true}); continue; }
     if (what == "plug" || what == "unplug") { plugs.push_back({(u32)std::stoul(item), what == "plug"}); continue; }
     const bool two = what.size() > 2 && !what.compare(what.size() - 2, 2, "@2"); if (two) { what.resize(what.size() - 2); second = true; }
+    if (what == "analog") { presses.push_back({(u32)std::stoul(item), 0, int(two)}); continue; }
+    if (what.size() > 3 && what[2] == '=' && axes.count(what.substr(0, 2))) { sticks.push_back({(u32)std::stoul(item), int(two), axes.at(what.substr(0, 2)), (u8)std::stoul(what.substr(3))}); continue; }
     auto b = names.find(what);
     if (b == names.end()) { error = "invalid input " + item; return false; }
     presses.push_back({(u32)std::stoul(item), u16(1u << b->second), int(two)});
@@ -86,7 +92,10 @@ bool Script::parse(const std::string& s, std::string& error) {
 }
 void Script::drive(Machine& m, Content& c) const { press(m.serial, m.frame); for (auto& l : lids) if (l.frame == m.frame) { if (l.disc) c.change(m, l.disc - 1); else c.lid(m, l.close); } }
 u16 Script::at(u32 f, int port) const { u16 v = 0xffff; for (auto& p : presses) if (p.port == port && f >= p.frame && f < p.frame + 8) v &= u16(~p.mask); return v; }
-void Script::press(Serial& s, u32 f) const { bool in = second; for (auto& p : plugs) if (f >= p.frame) in = p.in; s.connected[1] = in; for (int i = 0; i < 2; i++) s.buttons[i] = at(f, i); }
+void Script::press(Serial& s, u32 f) const { bool in = second; for (auto& p : plugs) if (f >= p.frame) in = p.in; s.connected[1] = in; for (int i = 0; i < 2; i++) { s.buttons[i] = at(f, i); std::fill_n(s.pads[i].sticks, 4, u8(0x80)); }
+  for (auto& p : presses) if (!p.mask && p.frame == f) s.pads[p.port].press();
+  for (auto& p : sticks) if (f >= p.frame) s.pads[p.port].sticks[p.axis] = p.at;
+}
 
 bool writeImage(const std::string& path, const Frame& f) {
   FILE* o = fopen(path.c_str(), "wb"); if (!o) return false;

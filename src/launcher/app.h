@@ -24,7 +24,9 @@ struct Job { Kind kind; std::vector<std::string> arguments; std::string title{},
 
 struct App {
   std::string root, base; bool english = false, fullscreen = false; std::string firmware;     // empty: chosen for each game
-  bool soft = true;                                                                          // Enhanced smooths textures
+  int wide = 0;                                                                              // Enhanced shows more to both sides of 3D scenes: 0 4:3, 1 16:9, 2 21:9
+  bool soft = true, outlines = true;                                                         // Enhanced smooths textures, and the edges of polygons
+  bool rumble = true;                                                                        // gamepads vibrate
   int tv = 0;                                                                                // television effect: 0 off, 1 composite cable, 2 RGB cable
   int scale = 0;                                                                             // Enhanced resolution; 0 is Fidelity, the original picture
   Library library; bool loaded = false; std::string blocked;                                 // why nothing can run at all

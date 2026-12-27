@@ -1,5 +1,6 @@
 #pragma once
 #include "guest.h"
+#include <algorithm>
 #include <deque>
 #include <fstream>
 #include <string>
@@ -53,8 +54,26 @@ private:
   u8 op = 0, checksum = 0, pending[128]{}; bool good = false; u32 sector = 0;
 };
 
+// The DualShock, or the first controller of the console, which has only buttons.
+struct Controller {
+  bool plain = false, analog = false;              // analog: the light is on and the sticks are read
+  u8 sticks[4] = {0x80, 0x80, 0x80, 0x80};         // right x, right y, left x, left y
+  u8 small = 0, large = 0;                         // the motors: on or off, and how fast
+  u32 shaken = 0;                                  // times that a motor started
+  void press();                                    // the Analog button
+  void select() { if (watched) watch = Watch; }
+  void advance(u32 cycles) { if (watch > 0 && (watch -= (s32)cycles) <= 0) { off(); unlocked = true; } }
+  void off() { Controller c; c.plain = plain; c.shaken = shaken; std::copy_n(sticks, 4, c.sticks); *this = c; }
+  u8 exchange(u32 step, u8 in, u16 buttons, bool& ack);
+private:
+  static constexpr s32 Watch = 33868800 / 2 * 5;   // once configured, it turns itself off after 2.5 seconds without being read
+  bool config = false, unlocked = false, locked = false, watched = false; s32 watch = 0;   // unlocked: the motors follow the map; locked: the button does nothing
+  u8 command = 0, ready = 0x5a, first = 0, map[6] = {255, 255, 255, 255, 255, 255}, reply[6]{}; u32 size = 0;
+  void motor(u8 newSmall, u8 newLarge) { shaken += (newSmall && !small) || (newLarge && !large); small = newSmall; large = newLarge; }
+};
+
 struct Serial {
-  u16 buttons[2] = {0xffff, 0xffff}; bool connected[2] = {true, false}; MemoryCard* cards[2] = {};
+  u16 buttons[2] = {0xffff, 0xffff}; bool connected[2] = {true, false}; Controller pads[2]; MemoryCard* cards[2] = {};
   bool irqEdge = false;
   u32 read(u32 reg);
   void write(u32 reg, u32 value);

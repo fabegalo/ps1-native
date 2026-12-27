@@ -2,6 +2,42 @@
 
 The initial Windows host inspection identified Stuart Little 2 (US) and Tetris Plus (US) from original Mode 2 CUE/BIN images. The second disc has 51 audio tracks and a volume descriptor spanning the disc. The inspector bounds file reads to the data track. A PS2 image with BOOT2 was rejected.
 
+## DualShock · 2026-12-27
+
+- Both controllers are DualShocks by default, with sticks, vibration and the Analog button. The answers follow psx-spx and ares, and are checked byte by byte in the hardware test.
+- Stuart Little 2 turns the sticks on by itself. Stuart walks with the left stick, and slower when it is held halfway. Vibration was not seen in it, up to the first training level.
+- Driver 2 keeps the sticks off until the Analog button is pressed. Then the stick walks and steers, with a wider curve when it is held halfway. The motors start when the car crashes, with the sticks on or off.
+- Crash Bandicoot, Tetris Plus and the original menu (3.0 A) do not use it, and gave the same frames as with the digital controller.
+- With `--pads digital`, 28 original frames of the four games and their memory cards are identical to those of the version before.
+- These were scripted runs on Windows x64. Virtual gamepads cover the sticks, the button and the motors through SDL. A real gamepad has not been tried, and neither have Linux and macOS.
+- Games that listen to the motors in other bytes than the first two while the sticks are off are not covered.
+
+## Films · 2026-12-25
+
+- In Enhanced, the edges between compressed blocks and the squares of colour are gone from the opening film of Driver 2 and the logos of Stuart Little 2, seen in pictures on Windows x64. Films keep the console's resolution. The treatment starts by itself when the video decoder works and changes with the smooth textures (F6).
+- Pictures that a game writes to the screen are smoothed as textures are.
+- The game is not affected: 171 original frames of the four games are identical to those of the version before, and so were three memory cards.
+- At 8 times without pacing, Crash Bandicoot took 1.68 and 1.93 ms of work a frame, and 1.61 and 1.85 before. Stuart Little 2 with its logos took 2.11 and 2.33, and 2.05 and 2.56 before.
+
+## Straight floors and smooth edges · 2026-12-25
+
+- Stuart Little 2 splits its floors and calculates the middle points itself, so they bent and trembled in Enhanced. Those points are now worked out from their neighbours. In a run of 6,010 frames, polygons with only some exact corners went from 4.5 % to 0.1 %. In Driver 2 they went from 1.2 % to 0.8 %.
+- The polygons without any exact corner, 5.7 % in both, are flat art where they were looked at: menus, sky, the map and shadows.
+- Edges of polygons are smoothed in Enhanced, on by default. It changes with F4 or in the launcher. Seen in pictures of the four games on Windows x64 with one NVIDIA card. Flat pictures of Tetris Plus are identical with and without it.
+- The outlines inside textures are smoothed as well. Seen in the leaves of Crash Bandicoot and the fire escapes and numbers of Driver 2.
+- The random commands agree with the original GPU as before, on Direct3D 12 and Vulkan, also when it is turned on and off between rounds.
+- The game is not affected: 34 original frames of Crash Bandicoot, Stuart Little 2 and Tetris Plus and their memory cards are identical to those of the version before.
+- Without pacing, two runs each of Crash Bandicoot on an RTX 4070 took 1.44 to 1.48 ms of work a frame with smooth edges and 1.43 to 1.47 without, at 4 and 8 times. A slower graphics card has not been tried.
+
+## Widescreen · 2026-12-25
+
+- An option of Enhanced, off by default, for 16:9 and 21:9. In Stuart Little 2 and Driver 2, seen in pictures on Windows x64, the games draw the scene on the new sides themselves, up to the first training level and the first mission on foot. Their menus and films stay 4:3. Driving in Chicago fills both sides as well.
+- Tetris Plus stays 4:3 throughout.
+- Crash Bandicoot has its visible polygons listed for 4:3. In N. Sanity Beach, 12 to 71 % of the points on the new sides were empty, against 0 % in the other two (one picture of 5 % at 21:9). It goes back to 4:3 after 8 pictures.
+- Letters, maps and other flat art over a scene get a third wider at 16:9.
+- With the option off, 51 original frames of Crash Bandicoot, Stuart Little 2 and Tetris Plus and their memory cards are identical to those before Enhanced had smooth textures.
+- At 8 times without pacing, Driver 2 took 1.98 and 2.03 ms of work a frame at 16:9, and 1.94 and 1.99 at 4:3.
+
 ## Second controller · 2026-12-25
 
 - A second gamepad is the console's controller 2. The keyboard and the first gamepad are controller 1. Without a second gamepad the port is empty, as before.
@@ -15,7 +51,7 @@ The initial Windows host inspection identified Stuart Little 2 (US) and Tetris P
 - With random commands, the middle of every texel agrees with the original GPU over all of video memory, on Direct3D 12 and Vulkan. The GitHub systems with Linux and macOS (Metal) agree too. A copy that reads a tenth of a texel to the side fails this test.
 - The game is not affected: 51 original frames of Crash Bandicoot, Stuart Little 2 and Tetris Plus were identical to those of the version before, and so were the memory cards.
 - At 8 times without pacing, Crash Bandicoot took 2.16 ms of work a frame with it and 2.07 to 2.11 without. Driver 2 took 2.57 and 2.36.
-- Films, and pictures that a game writes straight to the screen, are not smoothed. A slower graphics card has not been tried.
+- A slower graphics card has not been tried.
 
 ## Packages · 2026-12-24
 
@@ -58,7 +94,6 @@ The initial Windows host inspection identified Stuart Little 2 (US) and Tetris P
 - Exact positions were found for all corners of 99.8 % of the polygons in Crash Bandicoot, 92 % in Stuart Little 2 and 92 % in Driver 2.
 - N. Sanity Beach in a window at 4 times: 5,400 frames at the console's pace, 2.7 ms of work a frame, no sound gaps. Without pacing, a frame took 3.0 ms in Fidelity, 3.0 at 4 times and 3.1 at 8 times.
 - Without a usable graphics card the session warns and starts in Fidelity.
-- Not done: widescreen.
 
 ## Launcher · 2026-12-22
 
@@ -116,7 +151,7 @@ The project now has its own translator and runtime. Original firmware is transla
 - Preparing one firmware up to the menu takes about 55 to 60 s, nearly all in the compiler.
 - A separate test-only interpreter ran 3.0 A side by side for 1,400 frames, from power-on through the Memory Card and CD Player screens, and 4.1 E for 700 frames. Registers matched after every block, and memory, video memory and sound memory matched at the end, over 629 million instructions. It shares the device code with the runtime, so this validates the translator and not the devices.
 - 36,000 random block cases matched across three seeds, and all five defects planted in the translator were detected.
-- Not done: analog controllers and GPU drawing time. Unsupported hardware use stops with an explicit message. Instructions outside the firmware ROM cost a fixed two cycles, so timing is approximate.
+- Not done: GPU drawing time. Unsupported hardware use stops with an explicit message. Instructions outside the firmware ROM cost a fixed two cycles, so timing is approximate.
 
 ## Backend candidates
 

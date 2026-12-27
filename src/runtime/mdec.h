@@ -15,6 +15,7 @@ struct Mdec {
   bool wants() const { return left && (idle() || in.size() - inAt < 64); }
   u32 ready() const { return u32(out.size() - outAt); }
   bool advance(u32 cycles);             // true when a macroblock becomes available
+  u64 decoded = 0;                      // blocks so far, for the host
   u32 next() const { return busy > 0 ? u32(busy) : ~0u; }
 private:
   u32 command = 0, left = 0; u16 rest = 0; bool active = false; s32 busy = 0;

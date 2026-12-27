@@ -25,6 +25,7 @@ There is no interpreter in the console or the session. Code that was not prepare
 | `src/runtime/machine.*` | Memory map, interrupts, timers, DMA, video timing and block dispatch |
 | `src/runtime/gte.*`, `gpu.*`, `spu.*`, `mdec.*`, `devices.*` | Geometry unit, original GPU, sound, video decoder, CD-ROM, controllers and memory cards |
 | `src/host/console.cpp` | Headless console used for preparation and measurement |
+| `src/host/pads.h` | The person's gamepads and keyboard as the console's two controllers, through SDL 3 on every system. It passes the sticks on and the motors back. |
 | `src/launcher` | Management launcher: SDL 3 and Dear ImGui. It runs `scripts/library.py` to list content and `scripts/play.py --launcher` to prepare and start it, and never touches the console itself. |
 | `scripts/library.py` | Content catalog: firmware, games with all their discs, memory cards and what is prepared. Content kept elsewhere is only listed in `.local/library.txt`. |
 | `src/host/window.cpp` | Session with picture, sound and controls, through SDL 3 |
@@ -35,21 +36,28 @@ There is no interpreter in the console or the session. Code that was not prepare
 
 ## Original and enhanced picture
 
-The original GPU draws every command into its own video memory in both modes. That memory is the only one the game can read, so the mode cannot change what a game does.
+The original GPU draws every command into its own video memory in both modes. That memory is the only one the game can read, so the mode cannot change what a game does. Widescreen, described below, is the one exception.
 
 In Enhanced, the GPU also reports each command to a follower (`Follower` in `gpu.h`), which answers nothing. `src/host/enhanced.cpp` draws the same shapes, fills, copies and transfers into a larger picture of the whole video memory:
 
 - Textures and palettes are read from a copy of the original video memory. Changed parts are sent before something reads them, and earlier commands still see the older contents.
-- Textures are blended over 4 by 4 texels with a Catmull-Rom curve, which is exact in the middle of each one. Transparent texels give no colour, and the outline runs where half of the weight is visible. The blend stays inside the part of the texture that the shape uses, because its neighbours are other pictures. Surfaces with several texels in a pixel show their average.
+- Edges are smoothed with 4 samples a pixel, or 2 at 8 times. All drawing goes to the surface with the samples, and each pass leaves their average in the picture, where copies and the screen read it. Changing the option carries the picture over and takes the mask bits from the original memory.
+- Pictures that a game writes itself are blended in the same way, inside each area written.
+- What is written within 8 frames of the video decoder making a block is a film. When films cover more than a third of the screen and shapes less than a quarter, `film.frag` reads the original memory instead. It joins small steps on the 8 by 8 edges between blocks, and blends the colour kept for every 2 by 2 pixels with its neighbours of the same brightness. Pictures in 24-bit colour are read from there as well. With the television effect, films are shown as they are.
+- Textures are blended over 4 by 4 texels with a Catmull-Rom curve, which is exact in the middle of each one. Transparent texels give no colour, and the outline runs where half of the weight is visible. The blend stays inside the part of the texture that the shape uses, because its neighbours are other pictures. Surfaces with several texels in a pixel show their average, taken along the direction in which they are far, up to 8 texels. With smooth edges, the outline inside a texture covers a part of the samples of its pixels.
 - The depth buffer holds the console's mask bit. Three of the four blending formulas share one blend state. Subtraction has its own, so textured shapes that subtract are drawn in two parts.
 - Interlaced modes draw all lines.
 - Colours keep the average brightness of the original's dithering.
 
-The geometry unit rounds positions to whole pixels and drops the depth. `Precise` remembers the exact values under the rounded position, which reaches the GPU unchanged however the game moves it. A polygon whose corners are all found is drawn in perspective. Corners a game calculates by itself stay on whole pixels. Some games multiply near vertices before projecting them, which falsifies their depth. The depths of a four-sided shape then come from its outline.
+The geometry unit rounds positions to whole pixels and drops the depth. `Precise` remembers the exact values under the rounded position, which reaches the GPU unchanged however the game moves it. A polygon whose corners are all found is drawn in perspective. Corners a game calculates by itself stay on whole pixels, with one exception. Games split large surfaces and calculate the point in the middle on the CPU, often out of place. Where three corners are known and the texture is laid out as a parallelogram, so is the surface, and the fourth corner follows from the others. It replaces the game's when it lies within three quarters of the shape's size, and the neighbouring shapes of the same frame use it as well. Some games multiply near vertices before projecting them, which falsifies their depth. The depths of a four-sided shape then come from its outline.
+
+For widescreen (`src/host/wide.h`), the geometry unit moves every projected vertex towards the middle of the screen: to 3/4 of its distance for 16:9 and 9/16 for 21:9. The picture then holds more of the scene, and showing it wider gives the shapes their proportions back. Games leave out what is off the screen by the same positions, so most draw the new parts themselves. Positions and overflow flags that the game reads change with it. Nothing else does.
+
+Points 8 pixels apart in video memory remember what was last drawn over them: one colour, flat art, or a scene placed by the geometry unit, with or without room. Room is made while at least 40 % of the shown picture is a scene, until less than 10 % is. A picture is shown wide if it was drawn with room, so menus, films and pictures being changed keep their shape. If the new sides stay empty beside a scene in 8 pictures, the game goes back to 4:3.
 
 Effects that read the picture back as a texture use the original resolution. The shaders are written once in GLSL. `scripts/shaders.py` compiles them for Vulkan, Direct3D 12 and Metal into `compiled.h`, which is kept in the repository so that building needs no shader tools.
 
-`tests/native/enhanced.cpp` sends random commands to both and compares the whole video memory. With an odd scale it does so with smoothed textures, in the middle of each texel.
+`tests/native/enhanced.cpp` sends random commands to both and compares the whole video memory. With an odd scale it does so with smoothed textures, in the middle of each texel, and with smooth edges turned on and off between rounds. `tests/native/precise.cpp` checks the corners that are worked out. Films are tested with blocks of known steps, which must go, beside a real edge, which must stay.
 
 ## Portability
 

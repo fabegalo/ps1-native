@@ -5,10 +5,10 @@ layout(set = 2, binding = 0) uniform usampler2D memory;    // the original video
 layout(set = 2, binding = 1) uniform sampler2D before;    // enhanced picture before a copy
 layout(location = 0) in vec3 color;
 layout(location = 1) in vec2 uv;
-layout(location = 2) flat in uvec4 how;                   // page, flags and clut; texture window and dithering; texture limits; mask number
+layout(location = 2) flat in uvec4 how;                   // page, flags and clut; texture window, dithering, smoothing and samples of a pixel (1 for 2, 2 for 4); texture limits; mask number
 layout(location = 0) out vec4 result;
 
-const uint Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 1u << 12, OnlySemi = 1u << 13, Restore = 1u << 14, Semi = 1u << 15, Copy = 1u << 31, Dithered = 1u << 20, Smooth = 1u << 21;
+const uint Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 1u << 12, OnlySemi = 1u << 13, Restore = 1u << 14, Semi = 1u << 15, Copy = 1u << 31, Dithered = 1u << 20, Smooth = 1u << 21, Samples = 22u;
 
 uint word(int x, int y) { return texelFetch(memory, ivec2(x & 1023, y & 511), 0).r; }
 vec3 unpack(uint t) { return vec3(float(t & 31u), float(t >> 5 & 31u), float(t >> 10 & 31u)); }
@@ -43,21 +43,42 @@ void between(vec2 p) {
   vec4 x = cubic(f.x), y = cubic(f.y); for (int n = 0; n < 4; n++) for (int m = 0; m < 4; m++) gather(i + ivec2(m - 1, n - 1), x[m] * y[n]);
 }
 
+// The four texels around a point, for each of the points that a small pixel covers.
+void around(vec2 p, float weight) {
+  vec2 q = floor(p - 0.5), f = p - 0.5 - q; ivec2 i = ivec2(q);
+  for (int n = 0; n < 4; n++) { ivec2 o = ivec2(n & 1, n >> 1); gather(i + o, weight * (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y)); }
+}
+
+// The same between pixels of the original memory, inside the area that was written.
+vec3 pixels(vec2 p) {
+  vec2 q = floor(p - 0.5), f = p - 0.5 - q; ivec2 i = ivec2(q); ivec2 low = ivec2(how.y & 0xffffu, how.z & 0xffffu), high = ivec2(how.y >> 16, how.z >> 16); vec3 sum = vec3(0.0);
+  vec4 x = cubic(f.x), y = cubic(f.y); for (int n = 0; n < 4; n++) for (int m = 0; m < 4; m++) { ivec2 at = clamp(i + ivec2(m - 1, n - 1), low, high); sum += unpack(word(at.x, at.y)) * x[m] * y[n]; }
+  return sum;
+}
+
 void main() {
+  gl_SampleMask[0] = -1;
   vec2 across = dFdx(uv), down = dFdy(uv);
   uint flags = how.x; vec3 c = color / 248.0; bool masked = (flags & SetMask) != 0u, semi = (flags & Semi) != 0u; ivec2 at = ivec2(floor(uv));
   if ((flags & Restore) != 0u) {
     uint t = word(at.x, at.y); masked = masked || t >> 15 != 0u; semi = false;
-    if ((flags & Copy) != 0u) { ivec2 size = textureSize(before, 0); int scale = size.x / 1024; c = texelFetch(before, ivec2(floor(uv * float(scale))), 0).rgb; } else c = unpack(t) / 31.0;
+    if ((flags & Copy) != 0u) { ivec2 size = textureSize(before, 0); int scale = size.x / 1024; c = texelFetch(before, ivec2(floor(uv * float(scale))), 0).rgb; } else c = (how.y != 0u ? pixels(uv) : unpack(t)) / 31.0;
   } else if ((flags & Textured) != 0u) {
     vec3 found; bool bit;
     if ((how.y & Smooth) != 0u) {
       // Far surfaces show many texels in one pixel, and their average does not glitter. Near ones blend neighbours.
-      // Transparent texels give no colour. The outline runs where half of the weight is visible.
-      int nx = int(clamp(ceil(length(across) - 0.01), 1.0, 4.0)), ny = int(clamp(ceil(length(down) - 0.01), 1.0, 4.0));
+      // A slanted one is far in one direction only, and stays sharp in the other.
+      int nx = int(clamp(ceil(length(across) - 0.01), 1.0, 8.0)), ny = int(clamp(ceil(length(down) - 0.01), 1.0, 8.0)); if (nx * ny > 16) { nx = min(nx, 4); ny = min(ny, 4); }
       if (nx * ny == 1) between(uv);
-      else for (int y = 0; y < ny; y++) for (int x = 0; x < nx; x++) gather(ivec2(floor(uv + across * ((float(x) + 0.5) / float(nx) - 0.5) + down * ((float(y) + 0.5) / float(ny) - 0.5))), 1.0 / float(nx * ny));
-      if (seen < 0.5) discard;
+      else for (int y = 0; y < ny; y++) for (int x = 0; x < nx; x++) around(uv + across * ((float(x) + 0.5) / float(nx) - 0.5) + down * ((float(y) + 0.5) / float(ny) - 0.5), 1.0 / float(nx * ny));
+      // Transparent texels give no colour. The outline runs where half of the weight is visible, and covers a part of the samples there.
+      // In a far surface the weight itself is the part of the pixel that is covered.
+      uint samples = how.y >> Samples & 3u; float slope = clamp(fwidth(seen), 0.001, 1.0);
+      if (samples == 0u) { if (seen < 0.5) discard; }
+      else {
+        int covered = int((nx * ny == 1 ? clamp((seen - 0.5) / slope + 0.5, 0.0, 1.0) : seen) * float(1u << samples) + 0.5); if (covered == 0) discard;
+        gl_SampleMask[0] = (1 << covered) - 1;
+      }
       found = clamp(total / seen, 0.0, 31.0); bit = bits * 2.0 >= seen;
     } else { uint t = limited(at); if (t == 0u) discard; found = unpack(t); bit = t >> 15 != 0u; }
     masked = masked || bit; semi = semi && bit;
@@ -65,7 +86,7 @@ void main() {
   }
   if ((flags & (semi ? OnlyOpaque : OnlySemi)) != 0u) discard;
   // Dithering and rounding down darken the original by half a step on average. The smooth colour keeps that brightness.
-  if ((how.y & Dithered) != 0u) c -= 4.0 / 248.0;
+  if ((flags & Restore) == 0u && (how.y & Dithered) != 0u) c -= 4.0 / 248.0;
   c = clamp(c, 0.0, 1.0);
   uint kind = flags >> 5 & 3u;
   result = !semi ? vec4(c, 0.0) : kind == 0u ? vec4(c * 0.5, 0.5) : kind == 3u ? vec4(c * 0.25, 1.0) : vec4(c, 1.0);

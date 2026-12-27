@@ -1,7 +1,9 @@
 // Windowed session: original picture, sound and controls through SDL3.
 // --gpu enhanced draws the picture on the graphics card at --scale times the original resolution; F8 compares it with the original.
 // Textures are smoothed there, or left in blocks with --textures original; F6 changes it.
+// --aspect 16:9 or 21:9 shows more of 3D scenes to both sides; F5 changes between that and 4:3.
 // --tv composite or rgb shows either picture as on a tube television with that cable; F7 changes between them and the plain picture.
+// The controllers are DualShocks: F3 or the gamepad's middle button turns the sticks on or off, and games do it themselves. --rumble off keeps them still, --pads digital has buttons only.
 // F11 fullscreen, F10 opens the lid or closes it with the disc inside, F9 changes to the next disc of the game, Esc leaves. Keyboard: arrows, Z cross, X circle, A square, S triangle, Q/W L1/R1, 1/2 L2/R2, Enter start, Backspace select.
 #include "enhanced.h"
 #include "pads.h"
@@ -19,7 +21,7 @@ struct Gaps { std::atomic<bool> playing{false}; std::atomic<u32> count{0}; };
 void SDLCALL onNeed(void* data, SDL_AudioStream*, int missing, int) { auto& g = *(Gaps*)data; if (missing > 0 && g.playing) g.count++; }
 // Every --every frames, writes both pictures of the same moment and prints how far apart they are.
 void compare(Machine& m, Enhanced& e, const std::string& path, Tv tv) {
-  Frame a, b, big; m.gpu.scanout(a); const auto d = m.gpu.display(); if (!a.width || !a.height || !e.capture(b, d, a.width, a.height, false) || !e.capture(big, d, 1440, 1080, false, tv)) return;
+  Frame a, b, big; m.gpu.scanout(a); const auto d = m.gpu.display(); if (!a.width || !a.height || !e.capture(b, d, a.width, a.height, false) || !e.capture(big, d, u32(1080 * e.wide.shape() + 0.5f), 1080, false, tv)) return;
   double sum = 0; u32 far = 0; for (size_t i = 0; i < a.pixels.size(); i++) { int d = 0; for (int s = 0; s < 24; s += 8) d += std::abs(int(a.pixels[i] >> s & 255) - int(b.pixels[i] >> s & 255)); sum += d / 3.0; far += d > 96; }
   printf("frame %u: %ux%u mean difference %.2f, far pixels %.2f%%\n", m.frame, a.width, a.height, sum / double(a.pixels.size()), 100.0 * far / double(a.pixels.size()));
   std::string at = path + std::to_string(m.frame); writeImage(at + "-original.ppm", a); writeImage(at + "-enhanced.ppm", b); writeImage(at + "-large.ppm", big);
@@ -33,7 +35,7 @@ int main(int argc, char** argv) {
   if (!parse(argc, argv, o, error) || !script.parse(o.get("press"), error) || !content.attach(m, o, error)) return fail(error);
   const bool paced = o.get("pace") != "off"; const u32 every = (u32)std::stoul(o.get("every", "0"));
   u32 limit = (u32)std::stoul(o.get("frames", "0")); std::string report = o.get("report");
-  SDL_Window* window = SDL_CreateWindow("ps1-native", 960, 720, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (o.get("fullscreen") == "on" ? SDL_WINDOW_FULLSCREEN : 0) | (o.get("window") == "hidden" ? SDL_WINDOW_HIDDEN : 0)); if (!window) return fail(SDL_GetError());
+  SDL_Window* window = SDL_CreateWindow("ps1-native", o.get("gpu") == "enhanced" && o.get("aspect", "4:3") != "4:3" ? 1280 : 960, 720, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (o.get("fullscreen") == "on" ? SDL_WINDOW_FULLSCREEN : 0) | (o.get("window") == "hidden" ? SDL_WINDOW_HIDDEN : 0)); if (!window) return fail(SDL_GetError());
   const std::string cable = o.get("tv", "off"); if (cable != "off" && cable != "composite" && cable != "rgb") return fail("--tv is off, composite or rgb");
   // The graphics card draws the enhanced picture, the television or both. Without them the original picture needs only SDL's renderer.
   std::unique_ptr<Enhanced> card; bool original = false; SDL_Renderer* renderer = nullptr; const bool enhanced = o.get("gpu") == "enhanced"; Tv tv = cable == "composite" ? Tv::Composite : cable == "rgb" ? Tv::Rgb : Tv::Off;
@@ -41,12 +43,17 @@ int main(int argc, char** argv) {
     fprintf(stderr, "%s\n", error.c_str()); SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "ps1-native", ((enhanced ? "The Enhanced picture is" : "The television effect is") + std::string(" not available on this computer. Starting with the original picture.\n\n") + error).c_str(), window); error.clear();
   }
   const std::string textures = o.get("textures", "smooth"); if (textures != "smooth" && textures != "original") return fail("--textures is smooth or original");
-  if (card && enhanced) card->blend = textures == "smooth";
+  if (card && enhanced) card->blend = textures == "smooth", card->decoded = &m.mdec.decoded;
+  const std::string outlines = o.get("edges", "smooth"); if (outlines != "smooth" && outlines != "original") return fail("--edges is smooth or original");
+  if (card && enhanced && outlines == "smooth" && !card->edges(true)) fprintf(stderr, "the graphics card cannot smooth the edges: %s\n", SDL_GetError());
+  const std::string shape = o.get("aspect", "4:3"); if (shape != "4:3" && shape != "16:9" && shape != "21:9") return fail("--aspect is 4:3, 16:9 or 21:9");
+  const float widest = shape == "16:9" ? 16.f / 9 : shape == "21:9" ? 64.f / 27 : 0; if (card && enhanced) card->wide.aspect = widest;
   if (card && enhanced && o.get("vertices") != "original") m.gte.precise = &card->exact;
   if (!card && !(renderer = SDL_CreateRenderer(window, nullptr))) return fail(SDL_GetError());
   SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100}; SDL_AudioStream* sound = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
   SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);   // a late frame is heard, so busy programs must not delay it
-  auto title = [&] { if (content.discCount > 1) SDL_SetWindowTitle(window, ("ps1-native - disc " + std::to_string(content.tray + 1) + " of " + std::to_string(content.discCount)).c_str()); }; title();
+  bool light = false; const bool rumble = o.get("rumble") != "off";
+  auto title = [&] { SDL_SetWindowTitle(window, ("ps1-native" + (content.discCount > 1 ? " - disc " + std::to_string(content.tray + 1) + " of " + std::to_string(content.discCount) : "") + (light ? " - analog" : "")).c_str()); }; title();
   Gaps gaps; float level = 0; int lowest = 1 << 30; std::vector<std::pair<u32, u32>> gapFrames; if (sound) { SDL_SetAudioStreamGetCallback(sound, onNeed, &gaps); if (o.get("sound") == "off") SDL_SetAudioStreamGain(sound, 0); }
   if (sound) SDL_ResumeAudioStreamDevice(sound); else fprintf(stderr, "no sound output: %s\n", SDL_GetError());
   SDL_Texture* texture = nullptr; Pads pads; Frame f; u32 tw = 0, th = 0; bool open = true; int code = 0;
@@ -57,6 +64,8 @@ int main(int argc, char** argv) {
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) open = false;
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F11 && !e.key.repeat) SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F8 && !e.key.repeat) original = !original;
+      if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F5 && !e.key.repeat && card && enhanced) card->wide.toggle(widest ? widest : 16.f / 9);
+      if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F4 && !e.key.repeat && !(e.key.mod & SDL_KMOD_ALT) && card && enhanced) card->edges(!card->smoothEdges());
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F6 && !e.key.repeat && card) card->blend = !card->blend;
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F7 && !e.key.repeat) {
         if (!card) {   // from here on the graphics card shows the original picture
@@ -67,7 +76,7 @@ int main(int argc, char** argv) {
       }
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F10 && !e.key.repeat) content.lid(m, m.cdrom.disc == nullptr);
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F9 && !e.key.repeat && content.discCount > 1) { content.change(m, (content.tray + 1) % content.discCount); title(); }
-      pads.event(e);
+      pads.event(e, m.serial);
     }
     u64 begin = SDL_GetPerformanceCounter(); script.drive(m, content); if (paced) pads.drive(m.serial);
     if (auto stop = m.runFrame(); stop != Machine::Stop::Frame) {
@@ -86,13 +95,16 @@ int main(int argc, char** argv) {
       if (queued < 44100) SDL_PutAudioStreamData(sound, m.audio.data(), int(m.audio.size() * 2));
       lowest = std::min(lowest, queued);
     }
+    if (paced && rumble) pads.shake(m.serial);
+    if (m.serial.pads[0].analog != light) { light = !light; title(); }
     content.frame(m); m.audio.clear();
     if (!card) m.gpu.scanout(f);
     if (renderer && f.width && f.height) {
       if (tw != f.width || th != f.height) { if (texture) SDL_DestroyTexture(texture); texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, int(tw = f.width), int(th = f.height)); }
       if (texture) SDL_UpdateTexture(texture, nullptr, f.pixels.data(), int(f.width * 4));
     }
-    if (card && every && m.frame % every == 0) compare(m, *card, o.get("images", "frame-"), tv);
+    if (card) { card->wide.frame(m.gpu.display()); m.gte.across = card->wide.across(); }
+    if (card && every && m.frame % every == 0) { if (widest) printf("scene %.0f%% holes %.0f%% ", 100 * card->wide.part, 100 * card->wide.holes); compare(m, *card, o.get("images", "frame-"), tv); }
     if (card) { card->present(original, tv); card->exact.frame++; }
     work.push_back(double(SDL_GetPerformanceCounter() - begin) * 1000 / double(hz));
     if (renderer) { int w, h; SDL_GetRenderOutputSize(renderer, &w, &h); float s = std::min(float(w) / 4, float(h) / 3); SDL_FRect r{(float(w) - s * 4) / 2, (float(h) - s * 3) / 2, s * 4, s * 3};
@@ -105,8 +117,10 @@ int main(int argc, char** argv) {
   if (!report.empty()) if (FILE* out = fopen(report.c_str(), "w")) {
     auto line = [&](const char* name, std::vector<double> t) { if (t.size() < 2) return; std::sort(t.begin(), t.end()); double sum = 0; for (double v : t) sum += v; auto q = [&](double p) { return t[size_t(p * double(t.size() - 1))]; }; fprintf(out, "%s ms: mean %.2f median %.2f p99 %.2f max %.2f\n", name, sum / double(t.size()), q(.5), q(.99), q(1)); };
     fprintf(out, "frames %u, picture %s\n", m.frame, card ? card->describe().c_str() : "original");
+    for (int i = 0; i < 2; i++) if (auto& p = m.serial.pads[i]; m.serial.connected[i]) fprintf(out, "controller %d: %s, motors started %u times\n", i + 1, p.plain ? "digital" : p.analog ? "DualShock, analog" : "DualShock, digital", p.shaken);
     if (card && enhanced && m.frame) fprintf(out, "per frame: primitives %.0f passes %.1f batches %.0f pixels sent %.0f\n", double(card->drawn) / m.frame, double(card->steps) / m.frame, double(card->batches) / m.frame, double(card->uploaded) / m.frame);
-    if (card && enhanced) { auto& x = card->exact; double all = double(std::max<u64>(1, x.whole + x.partial + x.none)); fprintf(out, "polygons with exact vertices: all %.1f%%, some %.1f%%, none %.1f%%\n", 100 * double(x.whole) / all, 100 * double(x.partial) / all, 100 * double(x.none) / all); } line("work", work); line("interval", interval); fprintf(out, "sound gaps %zu, at frames:", gapFrames.size()); for (auto& g : gapFrames) fprintf(out, " %u", g.first); fprintf(out, "\nsound reserve ms: average %.0f lowest %.0f\n", level / 176.4, lowest / 176.4); fclose(out);
+    if (card && card->wide.frames) fprintf(out, "wide pictures: %u, changes of shape: %u%s\n", card->wide.frames, card->wide.changes, card->wide.refused ? ", back to 4:3 because the sides stay empty" : "");
+    if (card && enhanced) { auto& x = card->exact; double all = double(std::max<u64>(1, x.whole + x.partial + x.none)); fprintf(out, "polygons with exact vertices: all %.1f%% (%.1f%% worked out), some %.1f%%, none %.1f%%\n", 100 * double(x.whole) / all, 100 * double(x.completed) / all, 100 * double(x.partial) / all, 100 * double(x.none) / all); } line("work", work); line("interval", interval); fprintf(out, "sound gaps %zu, at frames:", gapFrames.size()); for (auto& g : gapFrames) fprintf(out, " %u", g.first); fprintf(out, "\nsound reserve ms: average %.0f lowest %.0f\n", level / 176.4, lowest / 176.4); fclose(out);
   }
   m.gte.precise = nullptr; card.reset();
   std::string saving; if (!content.save(saving)) { error = saving; code = 2; }
