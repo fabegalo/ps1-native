@@ -21,7 +21,7 @@ Download the file for your system from [Releases](https://github.com/fabegalo/ps
 Nothing else has to be installed on Windows and Linux, and no internet is used: the package brings its own Python and compiler. The launcher speaks Portuguese and English, and also shows the saves on the memory cards. Your files stay where they are.
 
 - **Windows:** the programs are not signed. SmartScreen may ask before the first start. Windows 11 computers with Smart App Control turned on block them, with no way to allow a single program.
-- **macOS:** the programs are not notarized, so run `xattr -dr com.apple.quarantine` followed by the folder once. The preparation uses Apple's Command Line Tools; `xcode-select --install` installs them.
+- **macOS:** the programs are not notarized. Follow macOS security prompts for software you trust. If Apple's Command Line Tools are missing, the launcher requests them during the first preparation. Confirm the installation in macOS. The launcher checks the tools and resumes automatically.
 - **New version:** extract it over the old folder, or move `.local` (saves and preparations), `bios` and `games` to the new one. Games may be prepared again once.
 
 ## Build from source
