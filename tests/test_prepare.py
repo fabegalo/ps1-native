@@ -1,6 +1,27 @@
 import pathlib, sys, tempfile, threading, unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/'scripts'))
-from prepare import patiently
+from unittest.mock import patch, Mock
+from prepare import apple_compiler, patiently
+
+
+class AppleTools(unittest.TestCase):
+    def test_scan_never_requests_installation(self):
+        with patch('prepare.subprocess.run', return_value=Mock(returncode=1)) as call:
+            with self.assertRaises(SystemExit): apple_compiler()
+            call.assert_called_once_with(['/usr/bin/xcode-select', '-p'], capture_output=True)
+
+    def test_prepare_waits_for_the_compiler_and_sdk(self):
+        results = [1, 0, 0, 0, 1, 0, 0, 0]
+        with patch('prepare.subprocess.run', side_effect=[Mock(returncode=rc) for rc in results]) as run, \
+             patch('prepare.time.sleep') as wait, patch('prepare.tell') as progress:
+            self.assertEqual(apple_compiler(True), pathlib.Path('/usr/bin/clang++'))
+            progress.assert_called_once_with('tools')
+            self.assertEqual(run.call_args_list[1].args[0], ['/usr/bin/xcode-select', '--install'])
+            self.assertEqual(wait.call_count, 2)
+
+    def test_rejected_setup_does_not_report_success(self):
+        with patch('prepare.subprocess.run', return_value=Mock(returncode=1)):
+            with self.assertRaises(SystemExit): apple_compiler(True)
 
 
 class Patiently(unittest.TestCase):

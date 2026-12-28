@@ -58,7 +58,29 @@ def built_with():
     return found and found[1].strip()
 
 
-def compiler():
+def apple_compiler(install=False):
+    """Never trigger Apple's installer during library discovery."""
+    def ready():
+        for command in (['/usr/bin/xcode-select', '-p'], ['/usr/bin/xcrun', '--find', 'clang++'],
+                        ['/usr/bin/xcrun', '--sdk', 'macosx', '--show-sdk-path']):
+            if subprocess.run(command, capture_output=True).returncode: return False
+        return True
+
+    driver = pathlib.Path('/usr/bin/clang++')
+    if ready(): return driver
+    if not install: raise SystemExit('Apple Command Line Tools are not ready.')
+    tell('tools')
+    if subprocess.run(['/usr/bin/xcode-select', '--install'], capture_output=True).returncode:
+        raise SystemExit('Apple could not start the Command Line Tools installer. Retry preparation.')
+    # The system dialog is asynchronous. The launcher can cancel this wait through stdin.
+    end = time.monotonic() + 1800
+    while time.monotonic() < end:
+        time.sleep(3)
+        if ready(): return driver
+    raise SystemExit('Command Line Tools setup did not complete. Retry preparation.')
+
+
+def compiler(install=False):
     """An explicit PS1_NATIVE_CLANG wins; otherwise the pinned LLVM from the package, this checkout, the console's own build or PATH."""
     exe = 'clang++' + EXE
     lock = json.loads((ROOT/'deps.lock.json').read_text())['llvm']['version']
@@ -66,10 +88,10 @@ def compiler():
     if (bundled := ROOT/'tools/llvm/bin'/exe).is_file(): return bundled
     for c in (ROOT/f'.local/toolchains/llvm-{lock}/bin'/exe, built_with(), shutil.which('clang++')):
         if c and pathlib.Path(c).is_file():
+            if sys.platform == 'darwin' and pathlib.Path(c) == pathlib.Path('/usr/bin/clang++'): continue
             found = subprocess.run([str(c), '--version'], capture_output=True, text=True, check=True).stdout
             if f'version {lock}' in found: return pathlib.Path(c)
-    # LLVM publishes no build for macOS, so Apple's compiler does there. Asking first avoids its installation window.
-    if sys.platform == 'darwin' and not subprocess.run(['xcode-select', '-p'], capture_output=True).returncode: return pathlib.Path('/usr/bin/clang++')
+    if sys.platform == 'darwin': return apple_compiler(install)
     raise SystemExit(f'LLVM {lock} not found. Set PS1_NATIVE_CLANG to its clang++.')
 
 

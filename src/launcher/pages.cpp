@@ -5,6 +5,7 @@
 using namespace ui;
 
 namespace {
+bool canPrepare(const App& app) { return !app.library.compiler.empty() || SDL_strcmp(SDL_GetPlatform(), "macOS") == 0; }
 float s(float v) { return T().S(v); }
 ImRect box(float x, float y, float w, float h) { return ImRect(x, y, x + w, y + h); }
 Color toneColor(Tone t) { return t == Tone::Ok ? P.ok : t == Tone::Warn ? P.warn : t == Tone::Err ? P.err : t == Tone::Info ? P.info : P.muted; }
@@ -101,7 +102,7 @@ void Interface::state(const Game& g, float x, float y, float right, ImDrawList* 
 }
 
 void Interface::primary(const Game& g, const ImRect& r, const char* id) {
-  const bool ready = app.ready(g), can = g.problem.empty() && app.firmwareFor(&g) && app.library.built && !app.session() && (ready ? !app.busy : !app.library.compiler.empty());
+  const bool ready = app.ready(g), can = g.problem.empty() && app.firmwareFor(&g) && app.library.built && !app.session() && (ready ? !app.busy : canPrepare(app));
   if (button(id, Style::Primary, r, ready ? tr("Jogar", "Play") : tr("Preparar", "Prepare"), ready ? "play" : "tools", can)) later.push_back([this, path = g.path, ready] { auto* g = app.game(path); if (!g) return; app.selected = path; app.save(); if (ready) app.play(g, false); else app.prepare(g); });
 }
 
@@ -117,14 +118,14 @@ void Interface::console(const ImRect& r) {
   else if (!f) label = tr("Falta a BIOS", "BIOS missing"), say = tr("Adicione a BIOS original do seu console: um arquivo de 512 KiB.", "Add the original BIOS of your console: a 512 KiB file.");
   else if (app.session()) label = tr("Ligado", "On"), tone = Tone::Info, say = tr("O console está aberto em outra janela. F10 abre a tampa, F9 troca de disco e F11 usa a tela toda.", "The console is open in another window. F10 opens the lid, F9 changes discs and F11 fills the screen.");
   else if (!ready && app.library.compiler.empty()) label = tr("Falta o compilador", "Compiler missing"), say = SDL_strcmp(SDL_GetPlatform(), "macOS") ? tr("A preparação usa o LLVM. O README mostra como instalar.", "The preparation uses LLVM. The README shows how to install it.")
-    : tr("Abra o Terminal, digite xcode-select --install e aceite a instalação da Apple. Depois abra o launcher de novo.", "Open Terminal, type xcode-select --install and accept Apple's installation. Then open the launcher again.");
+    : tr("Ao preparar, confirme a instalação das ferramentas da Apple. A preparação continua automaticamente.", "Confirm Apple's tools when prompted during preparation. Preparation resumes automatically.");
   else if (!ready) label = tr("Falta preparar", "Not prepared"), tone = Tone::Neutral, say = tr("Na primeira vez, o código da BIOS é traduzido para este computador. Leva cerca de um minuto.", "The first time, the BIOS code is translated for this computer. It takes about a minute.");
   else label = tr("Pronto", "Ready"), tone = Tone::Ok, say = tr("Ligue no menu original, com os cartões de memória e o tocador de CD.", "Start in the original menu, with the memory cards and the CD player.");
   const float cw = chip(dl, x, r.Min.y + s(24), label, tone); if (f) Text(dl, Font::Caption, "BIOS " + f->version + "  ·  " + f->region, ImRect(x + cw + s(12), r.Min.y + s(24), x + text, r.Min.y + s(50)), P.muted);
   Text(dl, Font::Headline, "PlayStation", box(x, r.Min.y + s(60), text, s(44)), P.text); Wrapped(dl, Font::Body, say, box(x, r.Min.y + s(112), text, s(80)), P.text);
   const ImRect b = box(x, r.Max.y - s(72), s(230), s(48));
   if (app.loaded && app.blocked.empty() && app.library.built && !f) { if (button("bios", Style::Primary, b, tr("Adicionar BIOS", "Add BIOS"), "add", !app.busy)) choose(); }
-  else if (button("power", Style::Primary, b, ready ? tr("Ligar o console", "Turn on the console") : tr("Preparar o console", "Prepare the console"), ready ? "play" : "tools", f && app.library.built && !app.busy && (ready || !app.library.compiler.empty())))
+  else if (button("power", Style::Primary, b, ready ? tr("Ligar o console", "Turn on the console") : tr("Preparar o console", "Prepare the console"), ready ? "play" : "tools", f && app.library.built && !app.busy && (ready || canPrepare(app))))
     later.push_back([this, ready] { if (ready) app.play(nullptr, false); else app.prepare(nullptr); });
 }
 
@@ -252,6 +253,7 @@ float Interface::banner(const ImRect& r) {
   if (busy) {
     title = app.tr("Preparando ", "Preparing ") + std::string(app.what == "console" ? app.tr("o console", "the console") : app.job.title); if (!app.queue.empty()) title += "  (+" + std::to_string(app.queue.size()) + ")";
     if (app.cancelled) text = tr("Cancelando...", "Cancelling..."); else if (app.stage == "translate") { text = tr("Traduzindo o código para este computador", "Translating the code for this computer"); part = app.total ? float(app.done) / float(app.total) : 0; if (app.total) text += "  ·  " + std::to_string(int(part * 100)) + "%"; }
+    else if (app.stage == "tools") text = tr("Aguardando a instalação da Apple. Se desistir, cancele também a preparação.", "Waiting for Apple setup. If you decline, cancel preparation too.");
     else text = app.stage == "check" ? tr("Conferindo com o console ligado, sem abrir a janela", "Checking with the console running, without opening its window") : app.stage == "find" ? app.what == "console" ? tr("Procurando todo o código da BIOS", "Finding all the code of the BIOS") : tr("Procurando todo o código do jogo nos discos", "Finding all the code of the game on its discs") : tr("Começando", "Starting");
   } else { title = e.title; text = e.text; }
   const float th = std::max(s(26), WrappedHeight(Font::Body, text, tw)), lh = app.details && !busy ? s(170) : 0, h = s(48) + th + (busy ? s(26) : s(16)) + lh; const ImRect b = box(r.Min.x, r.Min.y, r.GetWidth(), h); const Color c = busy ? P.accent_text : toneColor(e.tone); Round(dl, b, s(14), P.surface, busy ? P.border : Mix(P.surface, c, 45));
@@ -292,7 +294,7 @@ void Interface::draw() {
   if (app.page == Page::Home || app.page == Page::Library) {
     if (button("add", Style::Secondary, ImRect(r.Max.x - s(190), r.Min.y, r.Max.x, r.Min.y + s(44)), tr("Adicionar jogo", "Add game"), "add", !app.busy && app.blocked.empty())) choose();
     std::vector<std::string> left; for (auto& g : app.library.games) if (g.problem.empty() && !app.ready(g)) left.push_back(g.path);
-    if (app.page == Page::Library && left.size() > 1 && button("rest", Style::Secondary, ImRect(r.Max.x - s(400), r.Min.y, r.Max.x - s(202), r.Min.y + s(44)), tr("Preparar todos", "Prepare all"), "tools", !app.busy && app.library.built && !app.library.compiler.empty() && !app.library.firmware.empty())) later.push_back([this, left] { for (auto& p : left) if (auto* g = app.game(p)) app.prepare(g); });
+    if (app.page == Page::Library && left.size() > 1 && button("rest", Style::Secondary, ImRect(r.Max.x - s(400), r.Min.y, r.Max.x - s(202), r.Min.y + s(44)), tr("Preparar todos", "Prepare all"), "tools", !app.busy && app.library.built && canPrepare(app) && !app.library.firmware.empty())) later.push_back([this, left] { for (auto& p : left) if (auto* g = app.game(p)) app.prepare(g); });
   }
   r.Min.y += s(66); r.Min.y += banner(r); ImGui::PushID(int(app.page)); if (app.page == Page::Home) home(r); else if (app.page == Page::Library) library(r); else if (app.page == Page::Cards) cards(r); else settings(r); ImGui::PopID();
   ImGui::End(); auto run = std::move(later); later.clear(); for (auto& f : run) f();

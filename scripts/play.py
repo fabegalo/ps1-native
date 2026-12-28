@@ -23,11 +23,11 @@ def main():
     if not ready(out):
         # Visits the menu, the memory card manager and the CD player once.
         visit = ['--frames', '1300', '--card1', str(out/'preparation.mcd'), '--press', '620:down,660:up,700:cross,1000:cross,1160:down,1200:cross']
-        if code := prepare(o.firmware, console, out, visit, 40, 600, compiler()): return code
+        if code := prepare(o.firmware, console, out, visit, 40, 600, compiler(install=o.launcher)): return code
     what = 'game'; disc = o.disc and disc_directory(out, o.disc)
     if disc and not ready(disc):
         # All code comes from the disc. The run checks it, and adds what the game changes in the firmware's own code as it starts.
-        if code := prepare(o.firmware, console, out, CHECK, 40, 600, compiler(), o.disc): return code
+        if code := prepare(o.firmware, console, out, CHECK, 40, 600, compiler(install=o.launcher), o.disc): return code
     if o.prepare: return 0
     work.tell('play')
     snapshot = (disc or out)/'missing.ram'
@@ -35,8 +35,8 @@ def main():
                              '--card1', str(cards/'card1.mcd'), '--card2', str(cards/'card2.mcd'), *o.session], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
     print(result.stdout, end='')
     if result.returncode == 3:
-        print('Preparing the missing code...', flush=True); base = store = Prepared(out, compiler())
-        if disc: store = Prepared(disc, compiler(), base)
+        print('Preparing the missing code...', flush=True); base = store = Prepared(out, compiler(install=o.launcher))
+        if disc: store = Prepared(disc, compiler(install=o.launcher), base)
         error = grow(store, o.firmware.read_bytes(), result.stdout, snapshot, base)
         print(error or 'Prepared. Start again to continue.')
     return result.returncode
