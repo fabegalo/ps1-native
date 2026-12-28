@@ -3,6 +3,7 @@
 // Textures are smoothed there, or left in blocks with --textures original; F6 changes it.
 // --aspect 16:9, 21:9 or 32:9 shows more of 3D scenes to both sides; F5 changes between that and 4:3. Letters keep their shape in the middle, or get wider with --letters wide.
 // --upscale fsr or linear is how a picture smaller than the screen grows, --sharpness and --bloom go from 0 to 100, --dither original brings back the console's pattern of dots.
+// --fps 60 or 120 draws pictures between those of the game, which come a part of its picture later. --between <frame> measures them: each picture made from its two neighbours against the real one.
 // --hdr on uses the light of an HDR screen for bright things. --vrr on is for monitors that follow the pace of the picture (FreeSync, G-Sync); on others it tears.
 // --cd 2 to 16 reads data faster than the console's drive and --cpu 101 to 400 speeds up its processor. Both change what games see, so they are off.
 // --tv composite or rgb shows either picture as on a tube television with that cable; F7 changes between them and the plain picture.
@@ -29,6 +30,22 @@ void compare(Machine& m, Enhanced& e, const std::string& path, Tv tv) {
   printf("frame %u: %ux%u mean difference %.2f, far pixels %.2f%%\n", m.frame, a.width, a.height, sum / double(a.pixels.size()), 100.0 * far / double(a.pixels.size()));
   std::string at = path + std::to_string(m.frame); writeImage(at + "-original.ppm", a); writeImage(at + "-enhanced.ppm", b); writeImage(at + "-large.ppm", big);
 }
+// Pictures in between against real ones: every picture is made again from the one before and the one after it.
+struct Between {
+  Frame real, before; u32 at_ = 0, cuts = 0, count = 0, pictures = 0; double made = 0, held = 0, mixed = 0, worst = 0;
+  void frame(Machine& m, Enhanced& e, u32 at, const std::string& path) {
+    if (e.motion.pictures == pictures) return;
+    pictures = e.motion.pictures; Frame now, half; const auto d = m.gpu.display(); if (d.deep || d.off || !e.capture(now, d, 640, 480, false)) return;
+    e.look(1); const bool ok = e.between() && e.capture(half, d, 640, 480, false); e.look(0);
+    if (ok && real.pixels.size() == now.pixels.size() && before.pixels.size() == now.pixels.size() && m.frame >= at && e.motion.cuts == cuts) {
+      double a = 0, b = 0, c = 0; for (size_t i = 0; i < now.pixels.size(); i++) for (int s = 0; s < 24; s += 8) { auto v = [&](const Frame& f) { return int(f.pixels[i] >> s & 255); }; const int r = v(real); a += std::abs(v(half) - r); b += std::abs(v(now) - r); c += std::abs((v(now) + v(before)) / 2 - r); }
+      const double n = 3.0 * double(now.pixels.size()); if (b / n > 0.5) { made += a / n; held += b / n; mixed += c / n; count++; }
+      if (a - b * 0.3 > worst) { worst = a - b * 0.3; at_ = m.frame; const std::string p = path + "worst"; writeImage(p + "-real.ppm", real); writeImage(p + "-made.ppm", half); writeImage(p + "-now.ppm", now); }
+    }
+    if (e.motion.cuts != cuts) cuts = e.motion.cuts, before = {}, real = {};
+    before = std::move(real); real = std::move(now);
+  }
+};
 int fail(const std::string& text) { fprintf(stderr, "%s\n", text.c_str()); SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ps1-native", text.c_str(), nullptr); SDL_Quit(); return 1; }
 }  // namespace
 
@@ -54,6 +71,8 @@ int main(int argc, char** argv) {
   if (card && enhanced && o.get("vertices") != "original") m.gte.precise = &card->exact;
   const std::string dots = o.get("dither", "smooth"), grow = o.get("upscale", "fsr"); if (dots != "smooth" && dots != "original") return fail("--dither is smooth or original"); if (grow != "fsr" && grow != "linear") return fail("--upscale is fsr or linear");
   if (card && enhanced) card->dither = dots == "original", card->upscale = grow == "fsr", card->sharp = std::clamp(std::stof(o.get("sharpness", "0")) / 100, 0.f, 1.f), card->bloom = std::clamp(std::stof(o.get("bloom", "0")) / 100, 0.f, 1.f);
+  const std::string pace = o.get("fps", "original"); if (pace != "original" && pace != "60" && pace != "120") return fail("--fps is original, 60 or 120");
+  const std::string between = o.get("between"); Between check; if (card && enhanced) { if (!between.empty()) card->motion.apart = 2; if (pace != "original" || !between.empty()) card->smoothness(pace == "120" ? 2 : 1); }
   // Only the graphics card can follow an adaptive monitor or fill an HDR screen, so it shows the original picture then too.
   const bool adaptive = o.get("vrr") == "on", hdr = o.get("hdr") == "on";
   if (!card && (adaptive || hdr) && !(card = Enhanced::create(m.gpu, window, 0, o.get("driver"), error))) { fprintf(stderr, "%s\n", error.c_str()); error.clear(); }
@@ -66,7 +85,7 @@ int main(int argc, char** argv) {
   Gaps gaps; float level = 0; int lowest = 1 << 30; std::vector<std::pair<u32, u32>> gapFrames; if (sound) { SDL_SetAudioStreamGetCallback(sound, onNeed, &gaps); if (o.get("sound") == "off") SDL_SetAudioStreamGain(sound, 0); }
   if (sound) SDL_ResumeAudioStreamDevice(sound); else fprintf(stderr, "no sound output: %s\n", SDL_GetError());
   SDL_Texture* texture = nullptr; Pads pads; Frame f; u32 tw = 0, th = 0; bool open = true; int code = 0;
-  double slack = 0; u64 shownAt = 0; std::vector<double> arrival;
+  double slack = 0; u64 shownAt = 0; std::vector<double> arrival, halves;
   std::vector<double> work, interval; const u64 hz = SDL_GetPerformanceFrequency(); u64 next = SDL_GetPerformanceCounter(), last = next;
   while (open && (!limit || m.frame < limit)) {
     for (SDL_Event e; SDL_PollEvent(&e);) {
@@ -115,7 +134,7 @@ int main(int argc, char** argv) {
       if (texture) SDL_UpdateTexture(texture, nullptr, f.pixels.data(), int(f.width * 4));
     }
     if (card) { card->wide.frame(m.gpu.display()); m.gte.across = card->wide.across(); }
-    if (card && every && m.frame >= from && m.frame % every == 0) { if (widest) printf("scene %.0f%% holes %.0f%% ", 100 * card->wide.part, 100 * card->wide.holes); compare(m, *card, o.get("images", "frame-"), tv); }
+    if (card && every && m.frame >= from && m.frame % every == 0) { if (widest) printf("scene %.0f%% holes %.0f%% painted %.0f%% ", 100 * card->wide.part, 100 * card->wide.holes, 100 * card->wide.painted); compare(m, *card, o.get("images", "frame-"), tv); }
     // An adaptive monitor shows each picture when it arrives, so they must arrive evenly, whatever the work of each one.
     u64 waited = 0;
     if (adaptive && paced && card) {
@@ -123,11 +142,18 @@ int main(int argc, char** argv) {
       if (const u64 at = begin + u64(slack * double(hz)), now_ = SDL_GetPerformanceCounter(); now_ < at) SDL_DelayPrecise((at - now_) * 1000000000 / hz);
       const u64 now_ = SDL_GetPerformanceCounter(); if (shownAt) arrival.push_back(double(now_ - shownAt) * 1000 / double(hz)); shownAt = now_; waited = now_ - begin - u64(took * double(hz));
     }
-    if (card) { card->present(original, tv); card->exact.frame++; }
+    const u64 presented = SDL_GetPerformanceCounter(); if (card) { card->present(original, tv); card->exact.frame++; }
+    if (card && !between.empty()) check.frame(m, *card, (u32)std::stoul(between), o.get("images", "between-"));
     work.push_back(double(SDL_GetPerformanceCounter() - begin - waited) * 1000 / double(hz));
     if (renderer) { int w, h; SDL_GetRenderOutputSize(renderer, &w, &h); float s = std::min(float(w) / 4, float(h) / 3); SDL_FRect r{(float(w) - s * 4) / 2, (float(h) - s * 3) / 2, s * 4, s * 3};
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255); SDL_RenderClear(renderer); if (texture) SDL_RenderTexture(renderer, texture, nullptr, &r); SDL_RenderPresent(renderer); }
     if (!paced) continue;
+    // Twice for each picture of the console: the second one half of its time after the first.
+    if (card && card->motion.rate > 1 && !original) {
+      const u64 half = u64(double(hz) / (m.gpu.pal ? 49.76 : 59.82) / 2), at = std::min(presented + half, next + half * 2 - hz / 2000), now_ = SDL_GetPerformanceCounter();
+      if (now_ < at) SDL_DelayPrecise((at - now_) * 1000000000 / hz);
+      if (card->again(original, tv)) { const u64 shownNow = SDL_GetPerformanceCounter(); halves.push_back(double(shownNow - presented) * 1000 / double(hz)); }
+    }
     next += u64(double(hz) / (m.gpu.pal ? 49.76 : 59.82)); u64 now = SDL_GetPerformanceCounter();
     if (now < next) SDL_DelayPrecise((next - now) * 1000000000 / hz); else if (now - next > hz / 10) next = now;    // never replay a long stall
     now = SDL_GetPerformanceCounter(); interval.push_back(double(now - last) * 1000 / double(hz)); last = now;
@@ -138,7 +164,9 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 2; i++) if (auto& p = m.serial.pads[i]; m.serial.connected[i]) fprintf(out, "controller %d: %s, motors started %u times\n", i + 1, p.plain ? "digital" : p.analog ? "DualShock, analog" : "DualShock, digital", p.shaken);
     if (card && enhanced && m.frame) fprintf(out, "per frame: primitives %.0f passes %.1f batches %.0f pixels sent %.0f\n", double(card->drawn) / m.frame, double(card->steps) / m.frame, double(card->batches) / m.frame, double(card->uploaded) / m.frame);
     if (card && card->wide.frames) fprintf(out, "wide pictures: %u, changes of shape: %u%s\n", card->wide.frames, card->wide.changes, card->wide.refused ? ", back to 4:3 because the sides stay empty" : "");
-    if (card && enhanced) { auto& x = card->exact; double all = double(std::max<u64>(1, x.whole + x.partial + x.none)); fprintf(out, "polygons with exact vertices: all %.1f%% (%.1f%% worked out), some %.1f%%, none %.1f%%\n", 100 * double(x.whole) / all, 100 * double(x.completed) / all, 100 * double(x.partial) / all, 100 * double(x.none) / all); } line("work", work); line("interval", interval); line("arrival", arrival); fprintf(out, "sound gaps %zu, at frames:", gapFrames.size()); for (auto& g : gapFrames) fprintf(out, " %u", g.first); fprintf(out, "\nsound reserve ms: average %.0f lowest %.0f\n", level / 176.4, lowest / 176.4); fclose(out);
+    if (card && enhanced) { auto& x = card->exact; double all = double(std::max<u64>(1, x.whole + x.partial + x.none)); fprintf(out, "polygons with exact vertices: all %.1f%% (%.1f%% worked out), some %.1f%%, none %.1f%%\n", 100 * double(x.whole) / all, 100 * double(x.completed) / all, 100 * double(x.partial) / all, 100 * double(x.none) / all); } if (card && card->motion.pictures) { auto& x = card->motion; const double all = double(std::max<u64>(1, x.shapes)) / 100; fprintf(out, "pictures of the game %u, shown for 1 to 8 screens:", x.pictures); for (u32 i = 1; i < 9; i++) fprintf(out, " %u", x.every[i]); fprintf(out, "\nshapes found by model %.1f%%, by order %.1f%%, by texture %.1f%%, by neighbours %.1f%%; cuts %u, movements of the view %u, pictures in between %u\n", double(x.byModel) / all, double(x.byOrder) / all, double(x.byLook) / all, double(x.byPlace) / all, x.cuts, x.views, card->between()); }
+    if (check.count) fprintf(out, "made pictures against %u real ones: difference %.2f, held picture %.2f, mix of both %.2f; worst at frame %u\n", check.count, check.made / check.count, check.held / check.count, check.mixed / check.count, check.at_);
+    line("work", work); line("interval", interval); line("arrival", arrival); line("second picture after", halves); fprintf(out, "sound gaps %zu, at frames:", gapFrames.size()); for (auto& g : gapFrames) fprintf(out, " %u", g.first); fprintf(out, "\nsound reserve ms: average %.0f lowest %.0f\n", level / 176.4, lowest / 176.4); fclose(out);
   }
   m.gte.precise = nullptr; card.reset();
   std::string saving; if (!content.save(saving)) { error = saving; code = 2; }

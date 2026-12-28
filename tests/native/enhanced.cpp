@@ -84,6 +84,37 @@ u32 finishing(Gpu& gpu, Enhanced& e) {
   gpu.gp0(0x02848484); gpu.gp0(0); gpu.gp0(320 | 240 << 16); ok = e.capture(a, area, 320, 240, true, Tv::Off, &light); if (!ok) return 1; check(std::abs(value(160, 120) - 0.2307) < 0.01, "original grey on an HDR screen", value(160, 120));
   e.blend = was; return bad;
 }
+// Pictures in between. A square moves 24 pixels from one picture to the next, over scenery that stays: half of the way it must be 12 pixels on, and all else as in the game's own picture.
+u32 between(Gpu& gpu, Enhanced& e) {
+  u32 bad = 0; e.smoothness(1); if (!e.between()) { printf("between: no room\n"); e.smoothness(0); return 1; }
+  auto fill = [&](u32 op, u32 color, u32 x, u32 y, u32 w, u32 h) { gpu.gp0(op << 24 | color); gpu.gp0(x | y << 16); gpu.gp0(w | h << 16); };
+  std::mt19937 random(7); fill(2, 0, 0, 0, 1024, 511); gpu.gp0(0xa0000000); gpu.gp0(640); gpu.gp0(64 | 64 << 16); for (u32 i = 0; i < 64 * 32; i++) gpu.gp0(u32(random()) | 0x00010001);
+  gpu.gp1(0x03000000); gpu.gp1(0x08000001); auto show = [&](u32 y) { gpu.gp1(0x05000000 | y << 10); };
+  Frame own, half;
+  for (u32 n = 0; n < 12; n++) {
+    const u32 y = n & 1 ? 240 : 0, x = 20 + 24 * (n % 5); gpu.gp0(0xe3000000 | y << 10); gpu.gp0(0xe4000000 | 319 | (y + 239) << 10); gpu.gp0(0xe5000000 | y << 11); gpu.gp0(0xe6000000); gpu.gp0(0xe1000400 | 10 | 2 << 7);
+    fill(2, 0x402010, 0, y, 320, 240); gpu.gp0(0x65808080); gpu.gp0(200 | 150 << 16); gpu.gp0(0); gpu.gp0(48 | 40 << 16); fill(0x60, 0x30c060, x, 60, 24, 24); e.present(false, Tv::Off); show(y); e.present(false, Tv::Off);
+    if (n < 6 || !(n % 5)) continue;
+    const Gpu::Display d{0, y, 320, 240, false, false}; bool ok = e.capture(own, d, 320, 240, false); e.look(1); ok &= e.capture(half, d, 320, 240, false); e.look(0); if (!ok) return 1;
+    auto edge = [&](const Frame& f) { for (u32 i = 0; i < 320; i++) if ((f.pixels[72 * 320 + i] >> 8 & 255) > 150) return i; return 999u; };
+    u32 other = 0; for (u32 j = 0; j < 240; j++) for (u32 i = 0; i < 320; i++) if (j < 60 || j >= 84) other += own.pixels[j * 320 + i] != half.pixels[j * 320 + i];
+    if (edge(own) != x || edge(half) != x - 12 || other) { bad++; printf("between: picture %u: the square is at %u and %u, expected %u and %u, %u other pixels differ\n", n, edge(own), edge(half), x, x - 12, other); }
+  }
+  e.smoothness(0); return bad;
+}
+// Two parts of a model with less than a pixel between them, and a texture with a black last row that the console never shows: nothing dark may be seen.
+u32 gaps(Gpu& gpu, Enhanced& e) {
+  gpu.gp0(0xe6000000); gpu.gp0(0x02000000); gpu.gp0(0); gpu.gp0(320 | 240 << 16); gpu.gp0(0xa0000000); gpu.gp0(640); gpu.gp0(32 | 32 << 16); for (u32 i = 0; i < 32 * 16; i++) gpu.gp0(i < 31 * 16 ? 0x3e103e10 : 0x80008000);
+  Follower::Draw d{}; d.right = 319; d.bottom = 239; d.placed = d.all = true; auto v = [](float x, float y, float s = 0, float t = 0) { return Follower::Vertex{x, y, 1, 200, 200, 200, s, t}; };
+  auto box = [&](float x0, float y0, float x1, float y1) { e.triangle(d, {v(x0, y0, 0, 0), v(x1, y0, 31, 0), v(x0, y1, 0, 31)}); e.triangle(d, {v(x1, y0, 31, 0), v(x0, y1, 0, 31), v(x1, y1, 31, 31)}); };
+  box(50.2f, 50, 80.3f, 90); box(80.7f, 50, 110, 90); d.textured = true; d.page = 10 | 2 << 7; d.hidden = 8; box(150.2f, 50, 180.3f, 80.6f);
+  Frame f; const u32 k = 6; if (!e.capture(f, {0, 0, 320, 240, false, false}, 320 * k, 240 * k, false)) return 1;
+  u32 dark = 0, far_ = 0; for (u32 y = 0; y < 240 * k; y++) for (u32 x = 0; x < 320 * k; x++) {
+    const bool seen = (f.pixels[y * 320 * k + x] >> 8 & 255) > 60; const float a = float(x) / k, b = float(y) / k;
+    if ((a > 51 && a < 109 && b > 51 && b < 89) || (a > 151 && a < 179 && b > 51 && b < 80.2f)) dark += !seen; if ((a > 111 && a < 149) || b < 49 || b > 91) far_ += seen;
+  }
+  if (dark || far_) printf("gaps: %u dark pixels inside, %u light ones far outside\n", dark, far_); return dark + far_;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -136,5 +167,5 @@ int main(int argc, char** argv) {
     if (inexact) printf("  shown original: %u pixels differ, first %u,%u is %06x from %04x\n", inexact, at % 1024, at / 1024, o.pixels[at] & 0xffffff, gpu.vram[at]);
   }
   printf("%s, %s textures: %u of %u rounds differ\n", e->describe().c_str(), blend ? "smooth" : "original", bad, rounds);
-  u32 wrong = television(gpu, *e); printf("television: %u differences\n", wrong); bad += wrong; wrong = films(gpu, *e); printf("films: %u differences\n", wrong); bad += wrong; wrong = finishing(gpu, *e); printf("finishing: %u differences\n", wrong); bad += wrong; e.reset(); SDL_Quit(); return bad ? 1 : 0;
+  u32 wrong = television(gpu, *e); printf("television: %u differences\n", wrong); bad += wrong; wrong = films(gpu, *e); printf("films: %u differences\n", wrong); bad += wrong; wrong = finishing(gpu, *e); printf("finishing: %u differences\n", wrong); bad += wrong; wrong = between(gpu, *e); printf("between: %u differences\n", wrong); bad += wrong; wrong = gaps(gpu, *e); printf("gaps: %u differences\n", wrong); bad += wrong; e.reset(); SDL_Quit(); return bad ? 1 : 0;
 }

@@ -2,6 +2,32 @@
 
 The initial Windows host inspection identified Stuart Little 2 (US) and Tetris Plus (US) from original Mode 2 CUE/BIN images. The second disc has 51 audio tracks and a volume descriptor spanning the disc. The inspector bounds file reads to the data track. A PS2 image with BOOT2 was rejected.
 
+## 60 and 120 FPS · 2026-12-27
+
+An option of Enhanced for every game alike, off by default. It draws pictures between those of the game. Tried in scripted runs on Windows x64 with an RTX 4070.
+
+- Crash Bandicoot, the 3D scenes of Stuart Little 2 and Driver 2 finish 30 pictures a second. Tetris Plus finishes 60, so only 120 adds anything there.
+- Each picture in between was made from the one before and the one after a real one, twice the distance of normal use, and compared with it. Mean difference per colour value, out of 255:
+
+| Game | Pictures | Made | Last picture held | Both mixed |
+| --- | --- | --- | --- | --- |
+| Crash Bandicoot | 266 | 1.24 | 2.78 | 2.20 |
+| Stuart Little 2 | 273 | 1.76 | 9.07 | 7.74 |
+| Driver 2, scenes and on foot | 331 | 2.91 | 6.45 | 4.83 |
+| Driver 2, driving in 16:9 | 143 | 3.40 | 11.89 | 9.48 |
+
+- What still goes wrong for one picture: a wire or a wheel that looks like others may come from the wrong one, and thin gaps can show between pieces of ground at a sudden camera move.
+- At 120 in a window, the second picture came 8.75 ms after the first on average, and the console kept 16.72 ms. Crash Bandicoot at 8 times took 3.5 ms of work a frame, 2.2 without the option, and 15.4 ms in the slowest hundredth.
+- With the option on, original pictures and memory cards of Crash Bandicoot and Stuart Little 2 are the same. With it off, 82 pictures and cards of the four games were identical to the version before, and the work per frame was too. That was before the change to thin lines below.
+- Not tried: other graphics cards, films at 120 seen by a person, Linux and macOS with a window. The matching itself passes its test on Linux x64.
+
+## Thin lines in scenery · 2026-12-27
+
+- Enhanced showed dark dotted lines across the sand at the start of Crash Bandicoot, at any resolution. A third of the corners there are the same point of the scenery, calculated twice and up to a pixel apart. They are now joined, for every game alike. The lines are gone in the pictures compared at 2 and 8 times, as are white dots between buildings in Driver 2. Stuart Little 2 looks the same as before. The work per frame did not grow.
+- Other lines came from gaps smaller than a console pixel inside models, and from rows of texels that the console never shows. Solid 3D shapes now reach 0.3 of a pixel farther out and hidden texels stay hidden. This closed the lines on the car and the driver in Driver 2, most of the gap between arm and body of Crash, and the black line across his options page.
+- In 16:9, entering that options page showed squeezed pictures for a moment, and its empty sides turned 16:9 off for the rest of the session. The change is clean now, and a scene that fails is tried once more. The painted title view stays 4:3 instead of being stretched. The levels still go back to 4:3, because the game does not draw their sides. Driver 2 and Stuart Little 2 stay wide.
+- 47 original pictures and memory cards of the four games are identical to the version before. At 16 times, 16:9 and 120 pictures, Crash Bandicoot kept a 16.7 ms pace on an RTX 4070, with a median of 3.2 ms of work a frame and 17.7 ms at p99.
+
 ## Picture, speed and sound options · 2026-12-27
 
 All are off by default, except FSR where the picture is smaller than the window. They apply to every game alike. Tried in scripted runs on Windows x64 with an RTX 4070.

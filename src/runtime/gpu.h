@@ -8,8 +8,8 @@ struct Frame { u32 width = 0, height = 0; std::vector<u32> pixels; };   // 0xAAR
 // Draws a second picture from the same commands. It is told what the original GPU does and answers nothing,
 // so video memory, timing and everything the game can read stay the original's.
 struct Follower {
-  struct Vertex { float x, y, w, r, g, b, u, v; };                       // video memory pixels, colour 0-255
-  struct Draw { u32 page, window, clut, mask; s32 left, top, right, bottom; bool textured, raw, semi, flat, dithered, placed = false, all = false; };   // placed: the geometry unit put it there, or all of its corners
+  struct Vertex { float x, y, w, r, g, b, u, v; u32 id = 0, order = 0; };   // video memory pixels, colour 0-255; id and order: see Precise, 0 unknown
+  struct Draw { u32 page, window, clut, mask; s32 left, top, right, bottom; bool textured, raw, semi, flat, dithered, placed = false, all = false, room = false; u8 hidden = 0; };   // placed: the geometry unit put it there, or all of its corners; room: it did so for a wide picture; hidden: see Gpu::hiddenTexels
   virtual ~Follower() = default;
   virtual void triangle(const Draw&, const Vertex (&)[3]) = 0;           // before the original draws it
   virtual void quad(const Draw&, const Vertex (&)[4]) = 0;               // rectangles and lines: texels are exact, never stretched

@@ -243,6 +243,27 @@ template<bool Tex, bool Raw, bool Semi, bool Shade> void Gpu::triangle(Vertex v0
   else { Edge m = edge(t0, t2); half(t1.y, t2.y, edge(t1, t2), m); half(t1.y, t0.y, edge(t1, t0), m); }
 }
 
+// Which of the outermost texels the console never shows, because the right and bottom edges are not drawn and small shapes skip some:
+// 1 the lowest u, 2 the highest, 4 the lowest v, 8 the highest. There may be anything in them, such as a dark line between pictures.
+static u8 hiddenTexels(const s32 (&x)[3], const s32 (&y)[3], const s32 (&u)[3], const s32 (&v)[3]) {
+  const double area = double(x[1] - x[0]) * (y[2] - y[0]) - double(x[2] - x[0]) * (y[1] - y[0]); if (area == 0) return 0;
+  auto slope = [&](const s32 (&a)[3], double& dx, double& dy) { dx = (double(a[1] - a[0]) * (y[2] - y[0]) - double(a[2] - a[0]) * (y[1] - y[0])) / area; dy = (double(x[1] - x[0]) * (a[2] - a[0]) - double(x[2] - x[0]) * (a[1] - a[0])) / area; };
+  double ux, uy, vx, vy; slope(u, ux, uy); slope(v, vx, vy);
+  const auto [u0, u1] = std::minmax({u[0], u[1], u[2]}); const auto [v0, v1] = std::minmax({v[0], v[1], v[2]}); const auto [top, bottom] = std::minmax({y[0], y[1], y[2]});
+  u8 hidden = u8((u1 > u0 ? 3 : 0) | (v1 > v0 ? 12 : 0)); bool any = false;
+  for (s32 row = top; row < bottom && (hidden || !any); row++) {
+    double l = 1e9, r = -1e9;
+    for (u32 i = 0; i < 3; i++) { const u32 j = (i + 1) % 3; if (y[i] == y[j] || row < std::min(y[i], y[j]) || row > std::max(y[i], y[j])) continue; const double at = x[i] + double(x[j] - x[i]) * (row - y[i]) / (y[j] - y[i]); l = std::min(l, at); r = std::max(r, at); }
+    const s32 first = s32(std::ceil(l - 1e-6)), last = s32(std::ceil(r - 1e-6)) - 1; if (last < first) continue;
+    any = true;
+    for (s32 at : {first, last}) {
+      const double a = u[0] + ux * (at - x[0]) + uy * (row - y[0]) + 0.5, b = v[0] + vx * (at - x[0]) + vy * (row - y[0]) + 0.5;
+      if (a < u0 + 1) hidden &= u8(~1); if (a >= u1) hidden &= u8(~2); if (b < v0 + 1) hidden &= u8(~4); if (b >= v1) hidden &= u8(~8);
+    }
+  }
+  return any ? hidden : u8(0);
+}
+
 void Gpu::drawTriangle(u32 op, Vertex a, Vertex b, Vertex c, const Precise::Point* const* exact, const float* depth, bool all) {
   using Fn = void (Gpu::*)(Vertex, Vertex, Vertex);
   #define ROW(T, R) &Gpu::triangle<T, R, false, false>, &Gpu::triangle<T, R, false, true>, &Gpu::triangle<T, R, true, false>, &Gpu::triangle<T, R, true, true>
@@ -252,8 +273,8 @@ void Gpu::drawTriangle(u32 op, Vertex a, Vertex b, Vertex c, const Precise::Poin
     auto [x0, x1] = std::minmax({a.x, b.x, c.x}); auto [y0, y1] = std::minmax({a.y, b.y, c.y});
     if (x1 - x0 < 1024 && y1 - y0 < 512) {
       s32 mx = wrap11(x0 + offsetX) - x0, my = wrap11(y0 + offsetY) - y0; Follower::Vertex v[3]; const Vertex* from[] = {&a, &b, &c};
-      for (int i = 0; i < 3; i++) { auto& p = *from[i]; auto& k = op & 16 ? p : a; v[i] = {float(p.x + mx), float(p.y + my), 1, float(k.r), float(k.g), float(k.b), float(p.u), float(p.v)}; if (exact && exact[i]) { v[i].x = exact[i]->x + float(mx); v[i].y = exact[i]->y + float(my); if (depth) v[i].w = depth[i]; } }
-      auto d = drawing(op & 4, op & 1, op & 2, !(op & 16), op & 4 ? !(op & 1) : op & 16); d.placed = exact != nullptr; d.all = all; follower->triangle(d, v);
+      for (int i = 0; i < 3; i++) { auto& p = *from[i]; auto& k = op & 16 ? p : a; v[i] = {float(p.x + mx), float(p.y + my), 1, float(k.r), float(k.g), float(k.b), float(p.u), float(p.v)}; if (exact && exact[i]) { v[i].x = exact[i]->x + float(mx); v[i].y = exact[i]->y + float(my); v[i].id = exact[i]->id; v[i].order = exact[i]->order; if (depth) v[i].w = depth[i]; } }
+      auto d = drawing(op & 4, op & 1, op & 2, !(op & 16), op & 4 ? !(op & 1) : op & 16); d.placed = exact != nullptr; d.all = all; for (int i = 0; exact && i < 3; i++) d.room |= exact[i] && exact[i]->seen & Precise::Room; if (op & 4) d.hidden = hiddenTexels({a.x, b.x, c.x}, {a.y, b.y, c.y}, {a.u, b.u, c.u}, {a.v, b.v, c.v}); follower->triangle(d, v);
     }
   }
   (this->*table[(op & 4 ? 8 : 0) | (op & 1 ? 4 : 0) | (op & 2) | (op >> 4 & 1)])(a, b, c);
@@ -274,6 +295,7 @@ void Gpu::polygon() {
     // A game may cut a shape and calculate new corners itself. Those it kept stay where the neighbouring shapes have them.
     u32 found = precise->find(at, n, exact);
     if (n == 4 && found == 3 && op & 4) { s32 uv[4][2]; for (u32 k = 0; k < 4; k++) uv[k][0] = v[k].u, uv[k][1] = v[k].v; found += precise->fourth(at, uv, exact); }
+    precise->picture(start); precise->join(exact, n);
     bool upright = n == 4 && v[0].y == v[1].y && v[2].y == v[3].y && v[0].x == v[2].x && v[1].x == v[3].x;
     all = found == n; known = all || (found && !upright); straight = all && Precise::depths(exact, n, depth);   // an upright rectangle is flat art that met the position by chance
   }
@@ -313,9 +335,10 @@ void Gpu::line(Vertex a, Vertex b, bool shaded, bool semi) {
   if (follower) {
     // One pixel wide across the longer direction, from the start of the first pixel to the end of the last.
     float x0 = float(wrap11(a.x + offsetX)), y0 = float(wrap11(a.y + offsetY)), x1 = x0 + float(dx), y1 = y0 + float(dy), n = float(steps ? steps : 1); const Vertex& e = shaded ? b : a;
-    auto at = [&](float x, float y, const Vertex& c) { return Follower::Vertex{x, y, 1, float(c.r), float(c.g), float(c.b), 0, 0}; };
-    if (std::abs(dx) >= std::abs(dy)) { float s = float(dy) / n / 2; follower->quad(drawing(false, false, semi, !shaded, true), {at(x0, y0 - s, a), at(x1 + 1, y1 + s, e), at(x0, y0 - s + 1, a), at(x1 + 1, y1 + s + 1, e)}); }
-    else { float s = float(dx) / n / 2, up = dy < 0 ? 1.f : 0.f; follower->quad(drawing(false, false, semi, !shaded, true), {at(x0 - s, y0 + up, a), at(x0 - s + 1, y0 + up, a), at(x1 + s, y1 + 1 - up, e), at(x1 + s + 1, y1 + 1 - up, e)}); }
+    u32 ids[2]{}; if (precise) { const u32 xy[] = {u32(a.x & 0x7ff) | u32(a.y & 0x7ff) << 16, u32(b.x & 0x7ff) | u32(b.y & 0x7ff) << 16}; const Precise::Point* p[2]; if (precise->find(xy, 2, p, false) == 2) ids[0] = p[0]->id, ids[1] = p[1]->id; }
+    auto at = [&](float x, float y, const Vertex& c, u32 id) { return Follower::Vertex{x, y, 1, float(c.r), float(c.g), float(c.b), 0, 0, id}; };
+    if (std::abs(dx) >= std::abs(dy)) { float s = float(dy) / n / 2; follower->quad(drawing(false, false, semi, !shaded, true), {at(x0, y0 - s, a, ids[0]), at(x1 + 1, y1 + s, e, ids[1]), at(x0, y0 - s + 1, a, ids[0]), at(x1 + 1, y1 + s + 1, e, ids[1])}); }
+    else { float s = float(dx) / n / 2, up = dy < 0 ? 1.f : 0.f; follower->quad(drawing(false, false, semi, !shaded, true), {at(x0 - s, y0 + up, a, ids[0]), at(x0 - s + 1, y0 + up, a, ids[0]), at(x1 + s, y1 + 1 - up, e, ids[1]), at(x1 + s + 1, y1 + 1 - up, e, ids[1])}); }
   }
   auto step = [&](s32 d) -> s64 { if (!steps) return 0; s64 f = s64(d) * (s64(1) << 32); return f / steps + (f % steps ? (f > 0 ? 1 : -1) : 0); };
   s64 sx = step(dx), sy = step(dy), half = s64(1) << 31;

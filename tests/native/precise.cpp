@@ -35,5 +35,13 @@ int main() {
   p.frame += 10; project(150, 60); CHECK(!draw(0, 0, e) && !e[3]);              // too far away to be the middle of this surface
   p.frame += 10; for (auto& c : {corner(0, 0), corner(0.5f, 0), corner(0, 0.5f)}) p.add(c.key, c.x, c.y, c.w, true);
   at[1][1] = corner(0.5f, 0.5f); CHECK(!draw(0, 0, e));                         // depths that the game may have changed say nothing
+  // Two pieces of scenery share a corner that comes out a part of a pixel apart. It has to be one place, for this picture only.
+  Precise q; using Point = Precise::Point; const Point one{0, 0, 0, 50.9f, 60.2f, 800, false, false, 11, 1, 1}, two{0, 0, 0, 51.1f, 60.4f, 801, false, false, 12, 2, 3}, same{0, 0, 0, 51.6f, 60.2f, 802, false, false, 11, 3, 5}, far{0, 0, 0, 51.1f, 60.4f, 900, false, false, 12, 4, 7}, side{0, 0, 0, 51.2f, 60.2f, 800, false, false, 13, 5, 1};
+  auto join = [&](const Point& a) { const Point* p[] = {&a}; q.join(p, 1); return *p[0]; }; q.picture(1);
+  CHECK(join(one).x == 50.9f); auto to = join(two); CHECK(to.x == 50.9f && to.y == 60.2f && to.w == 800 && to.id == 12); CHECK(join(two).x == 50.9f);
+  CHECK(join(same).x == 50.9f);                                                 // the same point of a model may be further apart
+  CHECK(join(far).x == 51.1f); CHECK(join(side).x == 51.2f);                    // another depth, and another point of the same piece, are other places
+  const Point* thin[] = {&one, &two}; q.join(thin, 2); CHECK(thin[0]->x != thin[1]->x);      // a shape keeps its width
+  q.picture(2); CHECK(join(two).x == 51.1f && join(one).x == 51.1f);            // the next picture starts afresh
   printf(failed ? "%d checks failed\n" : "exact position checks passed\n", failed); return failed != 0;
 }

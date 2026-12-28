@@ -99,8 +99,10 @@ struct Unit {
     g.d[12] = g.d[13]; g.d[13] = g.d[14]; g.d[14] = (u16)x | (u32)y << 16;
     if (g.precise && sf && z > 0 && z <= 0xffff && !(flag & (1u << 13 | 1u << 14 | 1u << 17 | 1u << 23 | 1u << 24))) {
       // The same projection without rounding, which also drops a part of the position before dividing.
+      u32 seen = 0; for (u32 n = 0; n < 8; n++) seen = (seen ^ g.c[n]) * 0x9e3779b1u, seen ^= seen >> 15;
+      seen = (seen & ~3u) | 1 | (g.across != 4096 ? Precise::Room : 0);
       double scale = double((u16)g.c[26]) / double(p.z), fx = (s32)g.c[24] / 65536.0 + double(p.x) * scale * g.across / 4096, fy = (s32)g.c[25] / 65536.0 + double(p.y) * scale;
-      g.precise->add(g.d[14], std::clamp(float(fx), float(x) - 1, float(x) + 2), std::clamp(float(fy), float(y) - 1, float(y) + 2), float(double(p.z) / 4096), !(g.c[5] | g.c[6] | g.c[7]) && !((v.x | v.y | v.z) & 7));
+      g.precise->add(g.d[14], std::clamp(float(fx), float(x) - 1, float(x) + 2), std::clamp(float(fy), float(y) - 1, float(y) + 2), float(double(p.z) / 4096), !(g.c[5] | g.c[6] | g.c[7]) && !((v.x | v.y | v.z) & 7), false, ((u32(u16(v.x)) | u32(u16(v.y)) << 16) * 0x9e3779b1u ^ u32(u16(v.z)) * 0x85ebca6bu) | 1, seen);
     }
     flag |= earlier;
     if (last) setIr(0, (s32)(mac(0, q * low(g.c[27]) + (s32)g.c[28]) >> 12), true);

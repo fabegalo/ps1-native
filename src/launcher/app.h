@@ -29,6 +29,7 @@ struct App {
   bool rumble = true;                                                                        // gamepads vibrate
   int cd = 1, cpu = 100;                                                                     // speed of the disc drive, and of the processor in percent
   int sharp = 0, bloom = 0;                                                                  // Enhanced: sharper picture and light around bright places, in percent
+  int fps = 0;                                                                               // Enhanced draws pictures between those of the game: 0 no, or 60 or 120 a second
   bool dots = false, hdr = false, vrr = false, clear = false;                                // original dots between colours, HDR screen, variable refresh rate, clearer sound
   int tv = 0;                                                                                // television effect: 0 off, 1 composite cable, 2 RGB cable
   int scale = 0;                                                                             // Enhanced resolution; 0 is Fidelity, the original picture

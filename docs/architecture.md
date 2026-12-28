@@ -53,15 +53,29 @@ The geometry unit rounds positions to whole pixels and drops the depth. `Precise
 
 For widescreen (`src/host/wide.h`), the geometry unit moves every projected vertex towards the middle of the screen: to 3/4 of its distance for 16:9, 9/16 for 21:9 and 3/8 for 32:9. The picture then holds more of the scene, and showing it wider gives the shapes their proportions back. Games leave out what is off the screen by the same positions, so most draw the new parts themselves. Positions and overflow flags that the game reads change with it. Nothing else does.
 
-Points 8 pixels apart in video memory remember what was last drawn over them: one colour, flat art, or a scene placed by the geometry unit, with or without room. Room is made while at least 40 % of the shown picture is a scene, until less than 10 % is. A picture is shown wide if it was drawn with room, so menus, films and pictures being changed keep their shape. If the new sides stay empty beside a scene in 8 pictures, the game goes back to 4:3.
+Points 8 pixels apart in video memory remember what was last drawn over them: one colour, flat art, or a scene placed by the geometry unit, with or without room. Room is made while at least 40 % of the shown picture is a scene, until less than 10 % is. A picture is shown wide if it was drawn with room, so menus, films and pictures being changed keep their shape. Whether there was room is noted when a corner is calculated, since many games draw it one picture later. If the new sides stay empty beside a scene in 8 pictures, the scene goes back to 4:3; the next one gets another chance, and after a second failure the game stays there. A 3D thing before a painted view, which shows as flat art over 60 % of the sides, stays 4:3 too.
 
 Letters, maps and other flat art over such a scene are found by `src/host/hud.h`: they come after the last scene shape and use one texel per pixel, or stay in place while the view moves. They are held until the picture is complete, then drawn narrower and moved to the nearest side. Pieces as wide as the screen stay.
+
+Large scenery comes in pieces, each with its own position, so a corner that two of them share is calculated twice and comes out a part of a pixel apart. The console rounds that away. In Enhanced the first place of such a corner in a picture counts for all of them, or the background would show through as thin lines. Two points of the same piece are never joined, and a shape never loses its width.
+
+Other gaps are in the models themselves: parts that nearly touch, or a corner in the middle of a neighbour's side. The console hides what is smaller than its pixels. Solid shapes placed by the geometry unit therefore reach 0.3 of a console pixel farther out, with colour and texture going on, also in the pictures in between. Flat art and translucent shapes do not. The console also never draws the right and bottom edges, so some textures end in a row of texels that nobody was meant to see. Where the original picture skips the outermost texels of a triangle, Enhanced leaves them out too.
+
+`--fps 60` and `--fps 120` draw pictures between those of the game (`src/host/motion.h`). A picture ends when the console shows another part of its memory, or when a finished one is copied there. Each shape is then looked for in the picture before:
+
+1. by the points of its model, which the geometry unit was given and which stay the same while a thing or the camera moves;
+2. by the order in which the unit got its points, for models that bend;
+3. by texture, near to where the things around it came from.
+
+Points found in both pictures also give the movement of the camera. It tells apart things that look the same, and where shapes that are new to the picture would have been. Shapes that meet in a corner stay together. If few shapes are found, or the view jumps, it was a cut and nothing goes in between.
+
+The whole video memory exists once more on the graphics card for each picture in between. They get the same drawing commands with the corners on their way, so textures, masks and effects that read the picture work there too. A game with 30 pictures a second needs one more memory for 60 and three for 120. They may take 2 GB together. The console never sees any of it.
 
 The last steps work on the shown picture only, and only when one of them is on: enlarging with FSR 1 (`upscale.frag`), light around bright places (`bloom.frag`), then sharpness and the values for an HDR screen (`finish.frag`). HDR gives white the level the system asks for, and more only to places brighter than their surroundings. Without any of them the picture goes to the window as before.
 
 Effects that read the picture back as a texture use the original resolution. The shaders are written once in GLSL. `scripts/shaders.py` compiles them for Vulkan, Direct3D 12 and Metal into `compiled.h`, which is kept in the repository so that building needs no shader tools.
 
-`tests/native/enhanced.cpp` sends random commands to both and compares the whole video memory. With an odd scale it does so with smoothed textures, in the middle of each texel, and with smooth edges turned on and off between rounds. `tests/native/precise.cpp` checks the corners that are worked out. Films are tested with blocks of known steps, which must go, beside a real edge, which must stay. The last steps are tested with pictures whose result is known, HDR included.
+`tests/native/enhanced.cpp` sends random commands to both and compares the whole video memory. With an odd scale it does so with smoothed textures, in the middle of each texel, and with smooth edges turned on and off between rounds. `tests/native/precise.cpp` checks the corners that are worked out. Films are tested with blocks of known steps, which must go, beside a real edge, which must stay. The last steps are tested with pictures whose result is known, HDR included. `tests/native/motion.cpp` moves a camera through a small world where the right place half of the way is known. `--between <frame>` measures real games: it makes each picture from the one before and the one after, and compares it with the picture the game drew.
 
 ## Speed and sound options
 
