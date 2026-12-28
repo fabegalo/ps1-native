@@ -273,7 +273,16 @@ void Interface::draw() {
   ImGui::Begin("launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse); ImGui::PopStyleVar(); dl = ImGui::GetWindowDrawList();
   if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) { app.page = Page::Library; find = true; }
   const float side = s(240), pad = s(28); dl->AddRectFilled(ImVec2(0, 0), ImVec2(side, size.y), P.sidebar); dl->AddLine(ImVec2(side, 0), ImVec2(side, size.y), P.border);
-  const ImRect mark = box(s(22), s(28), s(38), s(38)); Round(dl, mark, s(9), P.accent_text); Icon(dl, "disc", mark, P.sidebar, 24); Text(dl, Font::Bold, "ps1-native", ImRect(s(72), s(28), side - s(8), s(66)), P.text);
+  const ImVec2 mark(s(41), s(47));
+  drawConsole(dl, mark, s(40));
+  // Simplified lid emblem for the small sidebar mark.
+  const auto point = [&](float x, float y) { return mark + ImVec2(s(x), s(y)); };
+  dl->AddLine(point(-7, 0), point(-2, -2), Rgb(228, 159, 0), s(2));
+  dl->AddLine(point(-7, 0), point(-2, 1), Rgb(0, 156, 139), s(2));
+  dl->AddLine(point(0, 2), point(7, -0.5f), Rgb(0, 112, 196), s(2));
+  dl->AddLine(point(-0.5f, -8), point(-0.5f, 3), Rgb(230, 27, 52), s(3));
+  dl->AddLine(point(0, -7), point(4, -5), Rgb(230, 27, 52), s(3));
+  Text(dl, Font::Bold, "ps1-native", ImRect(s(72), s(28), side - s(8), s(66)), P.text);
   struct { Page page; const char *glyph, *name; } pages[] = {{Page::Home, "home", tr("Início", "Home")}, {Page::Library, "library", tr("Biblioteca", "Library")}, {Page::Cards, "save", tr("Cartões de memória", "Memory cards")}, {Page::Settings, "settings", tr("Configurações", "Settings")}};
   for (int i = 0; i < 4; i++) { const float y = i < 3 ? s(96) + s(50) * float(i) : size.y - s(66); if (button(pages[i].glyph, Style::Nav, box(s(12), y, side - s(24), s(46)), pages[i].name, pages[i].glyph, true, app.page == pages[i].page)) later.push_back([this, p = pages[i].page] { app.page = p; }); }
   ImRect r(side + pad, s(28), size.x - pad, size.y - pad); Text(dl, Font::Headline, pages[int(app.page)].name, ImRect(r.Min.x, r.Min.y, r.Max.x - s(420), r.Min.y + s(44)), P.text);
