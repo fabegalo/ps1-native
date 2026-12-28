@@ -11,19 +11,20 @@
 struct Precise {
   static constexpr u32 Room = 2;                                       // in seen: the unit made room for a wide picture
   struct Point { u32 key = ~0u, serial = 0, frame = 0; float x = 0, y = 0, w = 0; bool scaled = false, worked = false; u32 id = 0, order = 0, seen = 0; };   // scaled: the game may have multiplied the vertex before projecting it; worked: see fourth(); id: tells the point of the model it came from, 0 unknown; order: how many the unit had placed; seen: tells the position and direction from which the model was looked at
-  static constexpr u32 Ways = 4, Buckets = 1 << 15;
+  static constexpr u32 Ways = 8, Buckets = 1 << 14;
   std::vector<Point> points = std::vector<Point>(Ways * Buckets); u32 serial = 0, frame = 100, placed = 0;
   static constexpr u32 Reach = 4;                                        // frames before a position is forgotten, enough for games that draw every third frame
   u64 whole = 0, partial = 0, none = 0, completed = 0;                   // polygons by how many of their vertices were found; completed: whole after fourth()
 
   static u32 key(u32 xy) { return (xy & 0x7ff) | (xy >> 16 & 0x7ff) << 11; }
-  Point* bucket(u32 k) { return &points[size_t(k * 0x9e3779b1u >> 17) * Ways]; }
+  Point* bucket(u32 k) { return &points[size_t(k * 0x9e3779b1u >> 18) * Ways]; }
   const Point* add(u32 xy, float x, float y, float w, bool scaled, bool worked = false, u32 id = 0, u32 seen = 0) {
     u32 k = key(xy); Point* b = bucket(k); Point* to = b; serial++;
     for (u32 i = 0; i < Ways; i++) { if (b[i].key == k && b[i].x == x && b[i].y == y && b[i].w == w) { to = &b[i]; break; } if (serial - b[i].serial > serial - to->serial) to = &b[i]; }
     *to = {k, serial, frame, x, y, w, scaled, worked, id, worked ? 0 : ++placed, seen}; return to;
   }
-  // Different vertices can share a pixel. Those of one polygon were calculated close together, so the closest group wins.
+  // Different vertices can share a pixel. Those of one polygon belong to one model, or were at least calculated close together: most
+  // corners of the same model win, then the closest group. Another model's vertex would bring its depth and bend the texture for a moment.
   u32 find(const u32* xy, u32 count, const Point** out, bool polygon = true) {
     const Point* found[4][Ways]; u32 n[4]{}, hits = 0;
     for (u32 v = 0; v < count; v++) {
@@ -34,8 +35,18 @@ struct Precise {
     u64 best = ~u64(0);
     for (u32 v = 0; v < count; v++) for (u32 i = 0; i < n[v]; i++) {
       const Point* pick[4]{}; u64 cost = 0;
-      for (u32 o = 0; o < count; o++) { u32 least = ~0u; for (u32 j = 0; j < n[o]; j++) { u32 d = found[o][j]->serial - found[v][i]->serial; d = d >> 31 ? 0u - d : d; if (d < least) { least = d; pick[o] = found[o][j]; } } if (n[o]) cost += least; }
+      for (u32 o = 0; o < count; o++) {
+        u64 least = ~u64(0); for (u32 j = 0; j < n[o]; j++) { u32 d = found[o][j]->serial - found[v][i]->serial; d = d >> 31 ? 0u - d : d; const u64 c = d | u64(found[o][j]->seen != found[v][i]->seen) << 40; if (c < least) { least = c; pick[o] = found[o][j]; } }
+        if (n[o]) cost += least;
+      }
       if (cost < best) { best = cost; for (u32 o = 0; o < count; o++) out[o] = pick[o]; }
+    }
+    // A single corner of another model at quite another depth is a chance meeting: the right one was not calculated by the unit.
+    if (hits > 2) for (u32 v = 0; v < count; v++) {
+      if (!out[v]) continue;
+      u32 same = 0, seen = 0; float low = 0, high = 0; bool one = true;
+      for (u32 o = 0; o < count; o++) if (o != v && out[o]) { if (!same++) seen = out[o]->seen, low = high = out[o]->w; one &= out[o]->seen == seen; low = std::min(low, out[o]->w); high = std::max(high, out[o]->w); }
+      if (one && out[v]->seen != seen && (out[v]->w > high * 1.5f || out[v]->w * 1.5f < low)) { out[v] = nullptr; hits--; break; }
     }
     if (polygon) (hits == count ? whole : hits ? partial : none)++;
     return hits;

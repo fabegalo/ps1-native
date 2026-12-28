@@ -111,7 +111,7 @@ Where the picture is smaller than the window, it is enlarged with AMD's FSR 1. `
 Everything takes the time it took on the console until you choose otherwise in **Settings**, or after `--`:
 
 - **Disc drive** (`--cd 1` to `16`) shortens loading. Films, music and voices from the disc keep their pace.
-- **Processor** (`--cpu 100` to `400`, in percent) avoids slowdown in heavy scenes. The game's own clock stays right.
+- **Processor** (`--cpu 100` to `400`, in percent) avoids slowdown in heavy scenes. The game's own clock stays right, and films play at the original speed.
 - **Clear sound** (`--voices clear`) keeps high notes that the console's sound chip dulls. The game cannot tell.
 - **Variable refresh rate** (`--vrr on`) shows each picture when it is ready, on screens with G-Sync, FreeSync or the like.
 

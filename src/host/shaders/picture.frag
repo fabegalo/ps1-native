@@ -6,6 +6,11 @@ layout(set = 2, binding = 1) uniform sampler2D before;    // enhanced picture be
 layout(location = 0) in vec3 color;
 layout(location = 1) in vec2 uv;
 layout(location = 2) flat in uvec4 how;                   // page, flags and clut; texture window, dithering, smoothing and samples of a pixel (1 for 2, 2 for 4); texture limits; mask number
+layout(location = 3) in vec3 first;                       // for each side: texels from it, up to 1 where another picture goes on there, and the place in that picture
+layout(location = 4) in vec3 second;
+layout(location = 5) in vec3 third;
+layout(location = 6) flat in uvec4 beside;                // page, flags and clut, and texture limits, of the pictures beside the first two sides
+layout(location = 7) flat in uvec2 last;                  // and beside the third
 layout(location = 0) out vec4 result;
 
 const uint Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 1u << 12, OnlySemi = 1u << 13, Restore = 1u << 14, Semi = 1u << 15, Copy = 1u << 31, Dithered = 1u << 20, Smooth = 1u << 21, Samples = 22u, Pattern = 1u << 24;
@@ -13,8 +18,8 @@ const uint Textured = 1u << 9, Raw = 1u << 10, SetMask = 1u << 11, OnlyOpaque = 
 uint word(int x, int y) { return texelFetch(memory, ivec2(x & 1023, y & 511), 0).r; }
 vec3 unpack(uint t) { return vec3(float(t & 31u), float(t >> 5 & 31u), float(t >> 10 & 31u)); }
 
-uint texel(ivec2 at) {
-  uint page = how.x, window = how.y;
+uint texel(ivec2 at, uint page) {
+  uint window = how.y;
   int mx = int(window & 31u) << 3, my = int(window >> 5 & 31u) << 3, ox = int(window >> 10 & 31u) << 3, oy = int(window >> 15 & 31u) << 3;
   int u = (at.x & 255 & ~mx) | (ox & mx), v = (at.y & 255 & ~my) | (oy & my);
   int row = int(page >> 4 & 1u) * 256 + v, base = int(page & 15u) * 64, cx = int(page >> 16 & 63u) * 16, cy = int(page >> 22 & 511u);
@@ -27,7 +32,7 @@ uint texel(ivec2 at) {
 uint limited(ivec2 at) {
   // Without limits a nearest texel may go around the page. A blend never does: the other side is another part of the picture.
   if (how.z != 0xff00ff00u || (how.y & Smooth) != 0u) at = clamp(at, ivec2(int(how.z & 255u), int(how.z >> 16 & 255u)), ivec2(int(how.z >> 8 & 255u), int(how.z >> 24)));
-  return texel(at);
+  return texel(at, how.x);
 }
 
 // Sums of weighted texels: colour, weight of the visible ones, and of those with the translucent bit.
@@ -47,6 +52,17 @@ void between(vec2 p) {
 void around(vec2 p, float weight) {
   vec2 q = floor(p - 0.5), f = p - 0.5 - q; ivec2 i = ivec2(q);
   for (int n = 0; n < 4; n++) { ivec2 o = ivec2(n & 1, n >> 1); gather(i + o, weight * (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y)); }
+}
+
+// The picture beside this one, where the two meet.
+vec4 joined = vec4(0.0);
+void join(vec3 side, uint page, uint limits, float most) {
+  float part = (1.0 - smoothstep(0.0, 1.0, side.x)) * most; if (part <= 0.0) return;
+  vec2 q = floor(side.yz - 0.5), f = side.yz - 0.5 - q; ivec2 i = ivec2(q);
+  for (int n = 0; n < 4; n++) {
+    ivec2 o = ivec2(n & 1, n >> 1); uint t = texel(clamp(i + o, ivec2(int(limits & 255u), int(limits >> 16 & 255u)), ivec2(int(limits >> 8 & 255u), int(limits >> 24))), page);
+    if (t != 0u) joined += vec4(unpack(t), 1.0) * (part * (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y));
+  }
 }
 
 // The same between pixels of the original memory, inside the area that was written.
@@ -79,7 +95,12 @@ void main() {
         int covered = int((nx * ny == 1 ? clamp((seen - 0.5) / slope + 0.5, 0.0, 1.0) : seen) * float(1u << samples) + 0.5); if (covered == 0) discard;
         gl_SampleMask[0] = (1 << covered) - 1;
       }
-      found = clamp(total / seen, 0.0, 31.0); bit = bits * 2.0 >= seen;
+      // Scenery is made of many small pictures side by side. Each blends only its own texels, which would leave a line where two of them meet.
+      if (min(first.x, min(second.x, third.x)) < 1.0) {
+        float most = clamp(2.0 - max(length(across), length(down)), 0.0, 1.0);
+        join(first, beside.x, beside.y, most); join(second, beside.z, beside.w, most); join(third, last.x, last.y, most);
+      }
+      found = (clamp(total / seen, 0.0, 31.0) + joined.rgb) / (1.0 + joined.a); bit = bits * 2.0 >= seen;
     } else { uint t = limited(at); if (t == 0u) discard; found = unpack(t); bit = t >> 15 != 0u; }
     masked = masked || bit; semi = semi && bit;
     c = (flags & Raw) != 0u ? found / 31.0 : found * color / (128.0 * 31.0);

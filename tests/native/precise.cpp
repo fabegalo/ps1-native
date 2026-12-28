@@ -35,6 +35,15 @@ int main() {
   p.frame += 10; project(150, 60); CHECK(!draw(0, 0, e) && !e[3]);              // too far away to be the middle of this surface
   p.frame += 10; for (auto& c : {corner(0, 0), corner(0.5f, 0), corner(0, 0.5f)}) p.add(c.key, c.x, c.y, c.w, true);
   at[1][1] = corner(0.5f, 0.5f); CHECK(!draw(0, 0, e));                         // depths that the game may have changed say nothing
+  // Several vertices share a pixel. The one of the same model is right, even when another was calculated closer to the rest.
+  { Precise o; const u32 key[] = {10 | 10 << 16, 90 | 10 << 16, 10 | 90 << 16}; const Precise::Point* c[4];
+    o.add(key[2], 10.5f, 90.5f, 500, false, false, 3, 5); for (u32 i = 0; i < 40; i++) o.add(200 + i, float(200 + i), 0, 500, false, false, 50 + i, 5);
+    o.add(key[2], 10.2f, 90.2f, 520, false, false, 4, 9); o.add(key[0], 10.5f, 10.5f, 500, false, false, 1, 5); o.add(key[1], 90.5f, 10.5f, 500, false, false, 2, 5);
+    CHECK(o.find(key, 3, c) == 3 && c[2] && c[2]->id == 3); }
+  // Only another model has a vertex there. At about the same depth it can be a part of the shape, but not at quite another one.
+  for (const float w : {520.f, 1500.f}) { Precise o; const u32 key[] = {10 | 10 << 16, 90 | 10 << 16, 10 | 90 << 16}; const Precise::Point* c[4];
+    o.add(key[0], 10.5f, 10.5f, 500, false, false, 1, 5); o.add(key[1], 90.5f, 10.5f, 500, false, false, 2, 5); o.add(key[2], 10.2f, 90.2f, w, false, false, 4, 9);
+    CHECK(o.find(key, 3, c) == (w == 520 ? 3u : 2u) && !!c[2] == (w == 520) && c[0] && c[1]); }
   // Two pieces of scenery share a corner that comes out a part of a pixel apart. It has to be one place, for this picture only.
   Precise q; using Point = Precise::Point; const Point one{0, 0, 0, 50.9f, 60.2f, 800, false, false, 11, 1, 1}, two{0, 0, 0, 51.1f, 60.4f, 801, false, false, 12, 2, 3}, same{0, 0, 0, 51.6f, 60.2f, 802, false, false, 11, 3, 5}, far{0, 0, 0, 51.1f, 60.4f, 900, false, false, 12, 4, 7}, side{0, 0, 0, 51.2f, 60.2f, 800, false, false, 13, 5, 1};
   auto join = [&](const Point& a) { const Point* p[] = {&a}; q.join(p, 1); return *p[0]; }; q.picture(1);

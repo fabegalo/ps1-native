@@ -7,6 +7,7 @@
 #pragma once
 #include "gpu.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -16,21 +17,26 @@ class Motion {
 public:
   struct Moved { u32 at; float x, y, w, r, g, b; u32 steps; float x1, y1; };   // vertex of the drawing list: where it was, in the area of the new picture, its depth then, how much its colour differed, the parts its way is divided into, and its place now as the game gave it
   std::vector<Moved> moved;
+  // Scenery that the game no longer draws because it has left the screen, and that is still seen on the way there. It goes under all the rest,
+  // right before a vertex of the drawing list. points: what keep() gave for it; now: its places in the area of the new picture; its colour then, and how much of it is left now.
+  struct Gone { u32 points, before, steps; float x[3], y[3], w[3], x1[3], y1[3], w1[3], fade; s32 left, top, right, bottom; };
+  std::vector<Gone> gone;
   u32 rate = 0;                                                        // pictures wanted for each one of the console's screen; 0 is off
   u32 most = 0;                                                        // pictures in between that can be drawn
+  bool check = false;                                                  // counts the tears, for reports and tests
   u32 apart = 1;                                                       // compares with the picture before, or for tests with the one before that
-  u32 pictures = 0, cuts = 0, views = 0, every[9]{}; u64 shapes = 0, byModel = 0, byOrder = 0, byLook = 0, byPlace = 0;   // for reports
+  u32 pictures = 0, cuts = 0, views = 0, every[9]{}; u64 shapes = 0, byModel = 0, byOrder = 0, byLook = 0, byPlace = 0, torn = 0; u32 worst = 0; std::vector<u32> tears;   // for reports; torn: corners that neighbours share now and did not then, all of them and in the worst picture
 
-  void clear() { now.clear(); then.clear(); between.clear(); ends.clear(); moved.clear(); done = 0; steps = next = 1; age = last = before = 0; pending = false; }
+  void clear() { now.clear(); then.clear(); between.clear(); ends.clear(); moved.clear(); gone.clear(); under = false; done = 0; steps = next = 1; age = last = before = 0; pending = false; }
 
   // A shape of the picture being made. first and again are its vertices in the drawing list, or None: those that are drawn twice have both.
   static constexpr u32 None = ~0u;
   void shape(const Follower::Draw& d, const Follower::Vertex* v, u32 corners, u32 first, u32 again) {
-    Shape s; s.first = first; s.again = again; s.corners = u8(corners); s.placed = d.placed; s.room = d.room; s.left = s16(d.left); s.top = s16(d.top); s.right = s16(d.right); s.bottom = s16(d.bottom);
+    Shape s; s.first = first; s.again = again; s.corners = u8(corners); s.placed = d.placed; s.plain = d.placed && !d.semi && !(d.mask & 2) && corners == 3; s.room = d.room; s.textured = d.textured; s.left = s16(d.left); s.top = s16(d.top); s.right = s16(d.right); s.bottom = s16(d.bottom);
     u32 look = (d.textured ? (d.page & 0x1ff) | (d.clut & 0x7fff) << 9 : 0) ^ (u32(d.textured) << 24 | u32(d.semi) << 25 | u32(d.raw) << 26 | corners << 27), art = look, model = look, chain = look; bool known = true, ordered = corners == 3;
     for (u32 i = 0; i < corners; i++) { s.c[i] = {v[i].x - float(d.left), v[i].y - float(d.top), v[i].w, v[i].r, v[i].g, v[i].b, v[i].id}; known &= v[i].id != 0; ordered &= v[i].order != 0; chain = mix(chain, v[i].order - v[0].order); model = mix(model, v[i].id); art = mix(art, d.textured ? u32(v[i].u) | u32(v[i].v) << 9 : 0); }
     if (corners == 4) art = mix(art, u32(s32(v[3].x - v[0].x)) << 12 ^ u32(s32(v[3].y - v[0].y)));   // flat art of another size is something else
-    s.placed |= known; s.model = known ? model | 1 : 0; s.art = art; s.chain = ordered ? mix(chain, d.textured ? art : 0) | 1 : 0; s.order = v[0].order; now.push_back(s);
+    s.placed |= known; s.model = known ? model | 1 : 0; s.art = art; s.look = look; s.chain = ordered ? mix(chain, d.textured ? art : 0) | 1 : 0; s.order = v[0].order; now.push_back(s);
   }
   // The console began to show another place of its memory, or a finished picture was copied to the shown place. True when a picture ended with it.
   bool shown(const Gpu::Display& d) {
@@ -50,10 +56,18 @@ public:
   }
   u32 needed() const { return steps - 1; }                             // of the picture being made
 
+  // Before resolve(): f(first) keeps the three vertices of a shape near the sides of the screen for the next picture, and gives a number for them.
+  template<class F> void keep(F f) {
+    constexpr float Edge = 64; for (size_t i = done; i < now.size(); i++) if (auto& s = now[i]; s.plain && s.first != None) {
+      const float w = float(s.right - s.left), h = float(s.bottom - s.top); bool near = false; for (u32 k = 0; k < 3; k++) near |= s.c[k].x < Edge || s.c[k].x > w - Edge || s.c[k].y < Edge || s.c[k].y > h - Edge; if (near) s.kept = f(s.first);
+    }
+  }
+  u32 oldest() const { for (auto* v : {&then, &between, &now}) for (auto& s : *v) if (s.kept != None) return s.kept; return None; }   // of what keep() gave, the first that is still needed; after resolve()
+
   // Finds the way of every new shape. place(vertex) gives where the drawing list has a vertex now.
   void resolve() {
-    moved.clear(); size_t from = done;
-    for (auto& e : ends) { match(from, e.at, e.steps); from = e.at; if (apart > 1) std::swap(then, between), between.assign(now.begin() + std::ptrdiff_t(start), now.begin() + std::ptrdiff_t(e.at)); else then.assign(now.begin() + std::ptrdiff_t(start), now.begin() + std::ptrdiff_t(e.at)); start = e.at; index(); }
+    moved.clear(); gone.clear(); size_t from = done;
+    for (auto& e : ends) { match(from, e.at, e.steps); from = e.at; under = false; if (apart > 1) std::swap(then, between), between.assign(now.begin() + std::ptrdiff_t(start), now.begin() + std::ptrdiff_t(e.at)); else then.assign(now.begin() + std::ptrdiff_t(start), now.begin() + std::ptrdiff_t(e.at)); start = e.at; index(); }
     ends.clear(); match(from, now.size(), steps);
     if (start) now.erase(now.begin(), now.begin() + std::ptrdiff_t(start)), start = 0;
     for (auto& s : now) s.first = s.again = None;
@@ -62,17 +76,18 @@ public:
 
 private:
   struct Corner { float x, y, w, r, g, b; u32 id; };
-  struct Shape { Corner c[4]; u32 first, again, model, art, chain, order; s16 left, top, right, bottom; u8 corners; bool placed, room; u32 taken = None; };
+  struct Shape { Corner c[4]; u32 first, again, model, art, chain, order, look, kept = None; s16 left, top, right, bottom; u8 corners; bool placed, room, textured, plain, moves = false; u32 taken = None; };
+  struct Final { u64 at; float x, y; }; std::vector<Final> finals;
   struct End { size_t at; u32 steps; };
   struct Way { float x, y; };
   static constexpr size_t Limit = 60000;
   static constexpr s32 Cell = 32, Across = 34, Down = 20;
-  std::vector<Shape> now, then, between; std::vector<End> ends; size_t done = 0, start = 0; u64 screen = ~u64(0);
+  std::vector<Shape> now, then, between; std::vector<End> ends; size_t done = 0, start = 0; u64 screen = ~u64(0); bool under = false;   // the first scenery of this picture has come
   // Shapes by a key, in order: made once for a picture and then only read, which costs far less than a hash table.
   struct Table {
     std::vector<std::pair<u32, u32>> all; void add(u32 key, u32 value) { all.push_back({key, value}); } void ready() { std::sort(all.begin(), all.end()); }
     auto equal_range(u32 key) const { const auto a = std::lower_bound(all.begin(), all.end(), std::pair<u32, u32>{key, 0}); auto b = a; while (b != all.end() && b->first == key) ++b; return std::pair{a, b}; }
-  } models, points, chains, arts;
+  } models, points, chains, arts, orders;
   float speeds[2]{}; u32 steps = 1, next = 1, age = 0, last = 0, before = 0, since = 0, showing = 1, hold = 1, holding = 1, turn = 0; bool pending = false;
 
   static u32 mix(u32 h, u32 v) { h = (h ^ v) * 0x9e3779b1u; return h ^ h >> 15; }
@@ -88,13 +103,18 @@ private:
     steps = apart > 1 ? 2 : wanted <= 1 || wanted > 8 * rate ? 1 : (wanted + holding - 1) / holding; return true;
   }
   void index() {
-    for (Table* t : {&models, &points, &chains, &arts}) t->all.clear();
-    for (u32 i = 0; i < then.size(); i++) { auto& s = then[i]; s.taken = None; if (s.model) models.add(s.model, i); if (s.chain) chains.add(s.chain, i); arts.add(s.art, i); for (u32 k = 0; k < s.corners; k++) if (s.c[k].id) points.add(s.c[k].id, i << 2 | k); }
-    for (Table* t : {&models, &points, &chains, &arts}) t->ready();
+    for (Table* t : {&models, &points, &chains, &arts, &orders}) t->all.clear();
+    for (u32 i = 0; i < then.size(); i++) { auto& s = then[i]; s.taken = None; if (s.model) models.add(s.model, i); if (s.chain) chains.add(s.chain, i), orders.add(s.order, i); arts.add(s.art, i); for (u32 k = 0; k < s.corners; k++) if (s.c[k].id) points.add(s.c[k].id, i << 2 | k); }
+    for (Table* t : {&models, &points, &chains, &arts, &orders}) t->ready();
   }
 
   // A small shape does not become a large one, or another, from one picture to the next. The same corners of two things that look alike would do that.
+  // Neither would it be flat halfway because it is now seen from its other side: that is mostly the mirrored one, as with a shadow made of
+  // two equal halves. Nor much larger halfway than at both ends, as when a thin wire takes the ends of another.
   static bool bends(const Shape& a, const Corner* c) {
+    Corner m[3]; for (u32 k = 0; k < 3; k++) m[k].x = (a.c[k].x + c[k].x) / 2, m[k].y = (a.c[k].y + c[k].y) / 2;
+    auto area = [](const Corner* p) { return (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (p[1].y - p[0].y); }; const float x = area(a.c), y = area(c);
+    if ((x > 8 && y < -8) || (x < -8 && y > 8) || std::abs(area(m)) > 2 * std::max(std::abs(x), std::abs(y)) + 32) return true;
     float side = 0, apart_ = 0; for (u32 k = 0; k < a.corners; k++) for (u32 o = 0; o < k; o++) {
       const float ax = a.c[k].x - a.c[o].x, ay = a.c[k].y - a.c[o].y, bx = c[k].x - c[o].x, by = c[k].y - c[o].y;
       side = std::max(side, std::min(ax * ax + ay * ay, bx * bx + by * by)); apart_ = std::max(apart_, (ax - bx) * (ax - bx) + (ay - by) * (ay - by));
@@ -111,6 +131,12 @@ private:
       if (!(q[2] > c.w * 0.05)) return false;
       out = c; out.x = float(q[0] / q[2]); out.y = float(q[1] / q[2]); out.w = float(q[2]); return true;
     }
+    // The way back: where a place of the picture before is now.
+    bool back(View& o) const {
+      const auto minor = [&](u32 r, u32 c) { const u32 a = (r + 1) % 3, b = (r + 2) % 3, d = (c + 1) % 3, e = (c + 2) % 3; return m[a][d] * m[b][e] - m[a][e] * m[b][d]; };
+      const double all = m[0][0] * minor(0, 0) + m[0][1] * minor(0, 1) + m[0][2] * minor(0, 2); if (!known || std::abs(all) < 1e-6) return false;
+      for (u32 r = 0; r < 3; r++) { for (u32 c = 0; c < 3; c++) o.m[r][c] = minor(c, r) / all; o.m[r][3] = -(o.m[r][0] * m[0][3] + o.m[r][1] * m[1][3] + o.m[r][2] * m[2][3]); } return o.known = true;
+    }
     using Pairs = std::vector<std::pair<const Corner*, const Corner*>>;
     // The best answer for these pairs together. A little weight for "nothing moved" decides what they leave open.
     bool fit(const Pairs& pairs, const std::vector<u32>& use) {
@@ -126,19 +152,154 @@ private:
       }
       for (u32 r = 0; r < 3; r++) for (u32 i = 0; i < 4; i++) m[r][i] = a[i][4 + r] / a[i][i] / size[i] + (r == i ? 1 : 0); return true;
     }
-    void find(const Pairs& pairs) {
+    bool fits(const Pairs& pairs, u32 n) const { Corner o; const auto& [a, b] = pairs[n]; return was(*a, o) && std::abs(o.x - b->x) < 0.8f && std::abs(o.y - b->y) < 0.8f; }
+    // A car that the camera follows can have more points than the street, but the street is seen in more places.
+    void find(Pairs& pairs) {
+      if (const size_t jump = pairs.size() / 1000 + 1; jump > 1) { size_t n = 0; for (size_t i = 0; i < pairs.size(); i += jump) pairs[n++] = pairs[i]; pairs.resize(n); }   // some of them say as much as all
+      search(pairs); if (!known) return;
+      Pairs rest; u32 mine[32]{}, theirs[32]{}; auto mark = [](u32* rows, const Corner& c) { rows[std::clamp(s32(c.y) / 24 + 8, 0, 31)] |= 1u << std::clamp(s32(c.x) / 24 + 6, 0, 31); };
+      for (u32 i = 0; i < pairs.size(); i++) if (fits(pairs, i)) mark(mine, *pairs[i].first); else rest.push_back(pairs[i]);
+      if (rest.size() * 5 < pairs.size()) return; View other; other.search(rest); if (!other.known) return;
+      for (u32 i = 0; i < rest.size(); i++) if (other.fits(rest, i)) mark(theirs, *rest[i].first);
+      u32 a = 0, b = 0; for (u32 i = 0; i < 32; i++) a += u32(std::popcount(mine[i])), b += u32(std::popcount(theirs[i])); if (b > a) *this = other;
+    }
+    void search(const Pairs& pairs) {
       known = false; if (pairs.size() < 24) return;
-      auto fits = [&](const View& v, u32 n) { Corner o; const auto& [a, b] = pairs[n]; return v.was(*a, o) && std::abs(o.x - b->x) < 0.8f && std::abs(o.y - b->y) < 0.8f; };
       const u32 count = u32(pairs.size()), jump = count / 200 + 1; u32 random = 12345, most_ = 0; View best; auto draw = [&] { random = random * 1664525u + 1013904223u; return (random >> 8) % count; };
       for (u32 n = 0; n < 80; n++) {
         View v; if (!v.fit(pairs, {draw(), draw(), draw(), draw(), draw()})) continue;
-        u32 hits = 0, tried = 0; for (u32 i = n % jump; i < count; i += jump) hits += fits(v, i), tried++; if (hits > most_) most_ = hits, best = v; if (hits * 10 > tried * 9) break;
+        u32 hits = 0, tried = 0; for (u32 i = n % jump; i < count; i += jump) hits += v.fits(pairs, i), tried++; if (hits > most_) most_ = hits, best = v; if (hits * 10 > tried * 9) break;
       }
-      for (u32 round = 0; round < 3; round++) { std::vector<u32> use; for (u32 i = 0; i < count; i++) if (fits(best, i)) use.push_back(i); if (use.size() < 16 || use.size() * 4 < count || !best.fit(pairs, use)) return; }
+      for (u32 round = 0; round < 3; round++) { std::vector<u32> use; for (u32 i = 0; i < count; i++) if (best.fits(pairs, i)) use.push_back(i); if (use.size() < 16 || use.size() * 4 < count || !best.fit(pairs, use)) return; }
       *this = best; known = true;
     }
   };
   static u64 spot(const Corner& c) { u32 x, y; memcpy(&x, &c.x, 4); memcpy(&y, &c.y, 4); return u64(x) << 32 | y; }
+  // The last word on where everything was. Shapes that touch are one body, and a place where they meet has one way for all of them. A body
+  // that would still come apart or be crushed was taken for something else, as when a game changes to another model: it moves in one piece.
+  template<class Plans> void mend(Plans& plans, const View& view, float fade) {
+    struct Joint { u64 at; u32 plan, k; }; std::vector<Joint> joints; joints.reserve(plans.size() * 4);
+    for (u32 i = 0; i < plans.size(); i++) if (auto& a = now[plans[i].n]; a.placed) for (u32 k = 0; k < a.corners; k++) if (a.c[k].w != 1) joints.push_back({spot(a.c[k]), i, k});
+    std::sort(joints.begin(), joints.end(), [](const Joint& a, const Joint& b) { return a.at != b.at ? a.at < b.at : a.plan != b.plan ? a.plan < b.plan : a.k < b.k; });
+    std::vector<u32> root(plans.size()); for (u32 i = 0; i < root.size(); i++) root[i] = i; auto top = [&](u32 i) { while (root[i] != i) i = root[i] = root[root[i]]; return i; };
+    for (size_t i = 1; i < joints.size(); i++) if (joints[i].at == joints[i - 1].at) root[top(joints[i].plan)] = top(joints[i - 1].plan);
+    struct Body { u32 places = 0, open = 0, still = 0, shapes = 0, bent = 0, exact = 0, fresh = 0, lead = None, low = None, high = 0; float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f; bool whole = false, world = false, seen = false; std::vector<float> x, y; std::vector<u32> looks; Way w{0, 0}; }; std::vector<Body> bodies(plans.size());
+    auto own = [&](const Joint& j) -> const Corner& { return now[plans[j.plan].n].c[j.k]; }; auto was = [&](const Joint& j) -> Corner& { return plans[j.plan].c[j.k]; };
+    auto same = [](const Corner& a, const Corner& b, float d) { return std::abs(a.x - b.x) <= d && std::abs(a.y - b.y) <= d; };
+    auto each = [&](auto f) { for (size_t i = 0, e = 0; i < joints.size(); i = e) { while (e < joints.size() && joints[e].at == joints[i].at) e++; f(i, e, bodies[top(joints[i].plan)]); } };
+    // The same thing often stands in several places. What meets something that went as the view did, but came from elsewhere, was another one of its kind.
+    if (view.known) for (u32 pass = 0; pass < 3; pass++) {
+      std::vector<u32> wrong; each([&](size_t i, size_t e, Body&) { Corner o; if (e - i < 2 || !view.was(own(joints[i]), o)) return; bool some = false, all = true, sure_ = false; for (size_t j = i; j < e; j++) if (same(was(joints[j]), o, 1.5f)) some = true, sure_ |= plans[joints[j].plan].trust >= 4; else all = false; if (some && !all) for (size_t j = i; j < e; j++) if ((sure_ || plans[joints[j].plan].trust >= 4) && !same(was(joints[j]), o, 1.5f)) wrong.push_back(joints[j].plan); });
+      if (wrong.empty()) break;
+      for (u32 n : wrong) { auto& a = now[plans[n].n]; Corner c[4]; bool ok = true; for (u32 k = 0; k < a.corners; k++) ok = ok && a.c[k].w != 1 && view.was(a.c[k], c[k]); if (ok) for (u32 k = 0; k < a.corners; k++) plans[n].c[k].x = c[k].x, plans[n].c[k].y = c[k].y, plans[n].c[k].w = c[k].w; }
+    }
+    each([&](size_t i, size_t e, Body& b) { bool open = false; for (size_t j = i + 1; j < e; j++) open |= !same(was(joints[j]), was(joints[i]), 1.5f); Corner o; b.places++; b.open += open; b.still += view.known && view.was(own(joints[i]), o) && same(o, was(joints[i]), 1.5f); });
+    for (u32 i = 0; i < plans.size(); i++) if (auto& a = now[plans[i].n]; a.placed) { auto& b = bodies[top(i)]; b.shapes++; b.exact += plans[i].trust >= 4; b.fresh += plans[i].fresh; b.bent += bends(a, plans[i].c); for (u32 k = 0; k < a.corners; k++) b.left = std::min(b.left, a.c[k].x), b.right = std::max(b.right, a.c[k].x), b.top = std::min(b.top, a.c[k].y), b.bottom = std::max(b.bottom, a.c[k].y); if (a.order) b.low = std::min(b.low, a.order), b.high = std::max(b.high, a.order); }
+    for (auto& b : bodies) if (b.shapes) { b.world = b.still * 2 > b.places && b.fresh * 2 < b.shapes; b.whole = !b.world && b.right - b.left < 280 && b.bottom - b.top < 280 && (b.right - b.left) * (b.bottom - b.top) < 200 * 200 && ((b.open * 12 > b.places && b.exact * 2 < b.shapes) || b.bent * 6 > b.shapes || b.fresh * 2 > b.shapes); }
+    // Hands, shoes and hair do not always touch the rest. What the geometry unit got together with a body that changed goes with it.
+    constexpr u32 Near = 24; std::vector<u32> changed; for (u32 i = 0; i < bodies.size(); i++) if (bodies[i].whole) changed.push_back(i);
+    std::sort(changed.begin(), changed.end(), [&](u32 a, u32 b) { return bodies[a].shapes != bodies[b].shapes ? bodies[a].shapes > bodies[b].shapes : a < b; });
+    for (u32 i : changed) if (auto& l = bodies[i]; l.lead == None && l.shapes > 8 && l.high) for (u32 k = 0; k < bodies.size(); k++) if (auto& b = bodies[k]; k != i && b.high && b.lead == None && b.shapes <= l.shapes && b.exact * 2 < b.shapes && b.left > l.left - Near && b.right < l.right + Near && b.top > l.top - Near && b.bottom < l.bottom + Near && b.low + (b.world ? 0 : Near) >= l.low && b.high <= l.high + (b.world ? 0 : Near)) b.lead = i, b.whole = true;
+    // What is all new goes with the larger body around it, also when that one did not change.
+    for (u32 k : changed) if (auto& b = bodies[k]; b.lead == None && b.high && b.fresh * 2 > b.shapes) for (u32 i = 0; i < bodies.size(); i++) if (auto& l = bodies[i]; i != k && !l.whole && !l.world && l.shapes > 8 && l.shapes > b.shapes && l.still * 4 < l.places && b.left > l.left - Near && b.right < l.right + Near && b.top > l.top - Near && b.bottom < l.bottom + Near && b.low + Near >= l.low && b.high <= l.high + Near) { b.lead = i; break; }
+    // It goes as the closest places of that body do: a head can be much faster than the feet.
+    for (u32 k : changed) if (auto& b = bodies[k]; b.lead != None && !bodies[b.lead].whole) {
+      float all = 0; Way w{0, 0}; each([&](size_t i, size_t, Body& l) { if (&l != &bodies[b.lead]) return; const Corner &o = own(joints[i]), &c = was(joints[i]); const float dx = std::max({b.left - o.x, o.x - b.right, 0.f}), dy = std::max({b.top - o.y, o.y - b.bottom, 0.f}), much = 1 / (1 + (dx * dx + dy * dy) * (dx * dx + dy * dy) / 4096); w.x += (c.x - o.x) * much; w.y += (c.y - o.y) * much; all += much; });
+      if (all > 0) b.w = {w.x / all, w.y / all};
+    }
+    each([&](size_t i, size_t e, Body& b) { if (b.whole && b.lead == None) for (size_t j = i; j < e; j++) b.x.push_back(was(joints[j]).x - own(joints[j]).x), b.y.push_back(was(joints[j]).y - own(joints[j]).y); });
+    auto middle = [](std::vector<float>& v) { const auto m = v.begin() + std::ptrdiff_t(v.size() / 2); std::nth_element(v.begin(), m, v.end()); return *m; };
+    // Of the ways it can have gone, the one after which its corners lie best on corners of the picture before.
+    std::vector<std::vector<Way>> marks(bodies.size()); std::vector<std::vector<Corner>> seen_(bodies.size()); each([&](size_t i, size_t, Body& b) { if (b.whole && b.lead == None) marks[size_t(&b - bodies.data())].push_back({own(joints[i]).x, own(joints[i]).y}), seen_[size_t(&b - bodies.data())].push_back(own(joints[i])); });
+    std::vector<u32> owner; if (!changed.empty()) { owner.assign(now.size(), None); for (u32 i = 0; i < plans.size(); i++) if (!bodies[top(i)].whole) owner[plans[i].n] = 0; }   // and that did not become something else for sure
+    for (u32 i = 0; i < plans.size(); i++) if (auto& b = bodies[top(i)]; b.whole && b.lead == None) b.looks.push_back(now[plans[i].n].look);   // only among what is drawn with the same texture
+    std::vector<const Shape*> free; if (!changed.empty()) for (auto& s : then) if (s.placed && (s.taken == None || owner[s.taken] == None)) free.push_back(&s);
+    for (u32 i : changed) if (auto& b = bodies[i]; b.lead == None && !b.x.empty()) {
+      std::sort(b.looks.begin(), b.looks.end()); b.looks.erase(std::unique(b.looks.begin(), b.looks.end()), b.looks.end());
+      auto& mine = marks[i]; float left = 1e9f, top_ = 1e9f, right = -1e9f, bottom = -1e9f, ax = 0, ay = 0; for (auto& m : mine) left = std::min(left, m.x), right = std::max(right, m.x), top_ = std::min(top_, m.y), bottom = std::max(bottom, m.y);
+      for (float v : b.x) ax += v / float(b.x.size()); for (float v : b.y) ay += v / float(b.y.size());
+      // What it can have been: each body of the picture before that is drawn the same way and stood around there.
+      struct Mark { u64 at; u32 shape; float x, y; }; std::vector<Mark> old; std::vector<u32> up; auto over = [&](u32 k) { while (up[k] != k) k = up[k] = up[up[k]]; return k; };
+      for (const Shape* o : free) if (auto& s = *o; std::binary_search(b.looks.begin(), b.looks.end(), s.look) && s.c[0].x > left - 64 && s.c[0].x < right + 64 && s.c[0].y > top_ - 64 && s.c[0].y < bottom + 64 && up.size() < 2000) { for (u32 k = 0; k < s.corners; k++) old.push_back({spot(s.c[k]), u32(up.size()), s.c[k].x, s.c[k].y}); up.push_back(u32(up.size())); }
+      std::sort(old.begin(), old.end(), [](const Mark& a, const Mark& b) { return a.at != b.at ? a.at < b.at : a.shape < b.shape; }); for (size_t k = 1; k < old.size(); k++) if (old[k].at == old[k - 1].at) up[over(old[k].shape)] = over(old[k - 1].shape);
+      old.erase(std::unique(old.begin(), old.end(), [](const Mark& a, const Mark& b) { return a.at == b.at; }), old.end()); for (auto& o : old) o.shape = over(o.shape); std::stable_sort(old.begin(), old.end(), [](const Mark& a, const Mark& b) { return a.shape < b.shape; });
+      Way ways[] = {{0, 0}, {middle(b.x), middle(b.y)}, {ax, ay}, {0, 0}}, at{0, 0}; b.w = {0, 0}; for (auto& m : mine) at.x += m.x / float(mine.size()), at.y += m.y / float(mine.size());
+      const float far_ = std::max(24.f, std::max(right - left, bottom - top_) * 0.4f); const size_t jump = mine.size() / 48 + 1; float best = 1e30f, off = 1e30f, rest_ = 1e30f;
+      for (size_t k = 0, e = 0; k < old.size(); k = e) {
+        Way c{0, 0}; float l = 1e9f, t = 1e9f, r = -1e9f, u = -1e9f; for (; e < old.size() && old[e].shape == old[k].shape; e++) { auto& o = old[e]; c.x += o.x; c.y += o.y; l = std::min(l, o.x); r = std::max(r, o.x); t = std::min(t, o.y); u = std::max(u, o.y); }
+        if ((e - k) * 4 < mine.size()) continue; ways[0] = {c.x / float(e - k) - at.x, c.y / float(e - k) - at.y};
+        const u32 tried = u32((mine.size() + jump - 1) / jump); const float few = std::min(1.f, 8 / float(mine.size()));   // of a few corners half can fit by chance
+        for (Way w : ways) for (u32 turn_ = 0; turn_ < 5; turn_++) {
+          const float extra = float(tried) * few * (((w.x - ways[0].x) * (w.x - ways[0].x) + (w.y - ways[0].y) * (w.y - ways[0].y)) / 2 + ((r - l - right + left) * (r - l - right + left) + (u - t - bottom + top_) * (u - t - bottom + top_)) / 4);
+          float cost = extra; Way pull{0, 0}; u32 n = 0; for (size_t m = 0; m < mine.size(); m += jump) {
+            float d = far_ * far_; Way to{0, 0}; for (size_t o = k; o < e; o++) { const float dx = old[o].x - mine[m].x - w.x, dy = old[o].y - mine[m].y - w.y; if (const float q = dx * dx + dy * dy; q < d) d = q, to = {dx, dy}; }
+            cost += d; if (d < far_ * far_) pull.x += to.x, pull.y += to.y, n++;
+          }
+          if (!turn_ && !w.x && !w.y) rest_ = std::min(rest_, cost - extra); if (cost < best) best = cost, off = cost - extra, b.w = w;
+          if (mine.size() < 12 || !n || cost > best * 3) break;
+          w.x += pull.x / float(n); w.y += pull.y / float(n);      // and closer, step by step
+        }
+      }
+      // Another pose is no movement. Who only bows still has the feet where they were, and what fits nowhere has not moved.
+      u32 feet = 0, moved = 0; for (size_t m = 0; m < mine.size(); m++) {
+        Corner o; if (!view.known || !view.was(seen_[i][m], o)) o = seen_[i][m]; bool there = false, follows = false;
+        for (auto& p : old) there |= std::abs(p.x - o.x) < 1.5f && std::abs(p.y - o.y) < 1.5f, follows |= std::abs(p.x - mine[m].x - b.w.x) < 1.5f && std::abs(p.y - mine[m].y - b.w.y) < 1.5f; feet += there; moved += follows;
+      }
+      if (moved * 4 < mine.size() || (feet * 8 > mine.size() && feet * 3 > moved)) { b.w = {0, 0}; b.seen = view.known; continue; }
+      if (rest_ < 1e29f && off * 5 > rest_) b.w = {0, 0}, off = rest_;
+      // Or it is scenery after all, and moved as the view did.
+      if (view.known && !old.empty()) {
+        float cost = 0; for (size_t m = 0; m < mine.size() && cost <= off; m += jump) { Corner o; float d = far_ * far_; if (view.was(seen_[i][m], o)) for (auto& p : old) d = std::min(d, (p.x - o.x) * (p.x - o.x) + (p.y - o.y) * (p.y - o.y)); cost += d; }
+        b.seen = cost <= off;
+      }
+    }
+    for (auto& b : bodies) if (b.lead != None && bodies[b.lead].whole) b.w = bodies[b.lead].w, b.seen = bodies[b.lead].seen;
+    for (u32 i = 0; i < plans.size(); i++) if (auto& a = now[plans[i].n]; a.placed && bodies[top(i)].whole) for (u32 k = 0; k < a.corners; k++) plans[i].c[k].r = std::min(a.c[k].r * fade, 255.f), plans[i].c[k].g = std::min(a.c[k].g * fade, 255.f), plans[i].c[k].b = std::min(a.c[k].b * fade, 255.f);
+    each([&](size_t i, size_t e, Body& b) {
+      Corner to = was(joints[i]); const Corner& at = own(joints[i]);
+      if (Corner o; b.whole && b.seen && view.was(at, o)) to = o;
+      else if (b.whole) { to = at; to.x += b.w.x; to.y += b.w.y; }
+      else {
+        bool open = false; for (size_t j = i + 1; j < e; j++) open |= !same(was(joints[j]), to, 0); if (!open) return;
+        Corner o; if (b.world && view.was(at, o)) to = o;
+        else { const bool seen = view.known && view.was(at, o); u32 most_ = 0; for (size_t j = i; j < e; j++) { u32 n = 0; for (size_t k = i; k < e; k++) if (same(was(joints[k]), was(joints[j]), 1.5f)) n += 1 + plans[joints[k].plan].trust * 2; if (seen && same(o, was(joints[j]), 1.5f)) n *= 4; if (n > most_) most_ = n, to = was(joints[j]); } }
+      }
+      for (size_t j = i; j < e; j++) { Corner& c = was(joints[j]); c.x = to.x; c.y = to.y; c.w = to.w; }
+    });
+    follow(plans);
+    for (u32 i = 0; i < plans.size(); i++) { auto& b = bodies[top(i)]; now[plans[i].n].moves = b.still * 4 < b.places || !b.places; }
+  }
+  // Games cut what comes close to the screen's edge themselves. Those pieces have no depth and whole places only, so they meet nothing exactly.
+  // One that would leave the things it touches goes with them, and a corner in the middle goes as the ones beside it.
+  struct Ways {
+    struct Place { u32 at; float x, y; }; std::vector<Place> places;
+    static u32 pixel(float x, float y) { return u32(u16(s16(std::floor(x)))) << 16 | u16(s16(std::floor(y))); }
+    static bool less(const Place& a, const Place& b) { return a.at < b.at; }
+    void add(const Corner& c, float x, float y) { places.push_back({pixel(c.x, c.y), x, y}); }
+    void ready() { std::stable_sort(places.begin(), places.end(), less); }
+    bool look(const Corner& c, Way& w) const {
+      for (float y : {0.f, 1.f, -1.f}) for (float x : {0.f, 1.f, -1.f}) { const u32 at = pixel(c.x + x, c.y + y); const auto i = std::lower_bound(places.begin(), places.end(), Place{at, 0, 0}, less); if (i != places.end() && i->at == at) { w = {i->x, i->y}; return true; } }
+      return false;
+    }
+  };
+  template<class Plans> void follow(Plans& plans) {
+    Ways ways; std::vector<u32> cut;
+    for (u32 i = 0; i < plans.size(); i++) if (auto& a = now[plans[i].n]; a.placed) { bool flat = true; for (u32 k = 0; k < a.corners; k++) flat &= a.c[k].w == 1; if (flat && plans[i].trust < 2) cut.push_back(i); }
+    if (cut.empty()) return;
+    for (auto& p : plans) if (auto& a = now[p.n]; a.placed) for (u32 k = 0; k < a.corners; k++) if (a.c[k].w != 1) ways.add(a.c[k], p.c[k].x - a.c[k].x, p.c[k].y - a.c[k].y);
+    ways.ready();
+    for (u32 pass = 0; pass < 4 && !cut.empty(); pass++) {
+      std::vector<u32> rest; Ways more; for (u32 i : cut) {
+        auto& p = plans[i]; auto& a = now[p.n]; Way w[4], all{0, 0}; bool has[4]{}; u32 n = 0; float off = 0;
+        for (u32 k = 0; k < a.corners; k++) if ((has[k] = ways.look(a.c[k], w[k]))) all.x += w[k].x, all.y += w[k].y, n++, off = std::max(off, std::hypot(p.c[k].x - a.c[k].x - w[k].x, p.c[k].y - a.c[k].y - w[k].y));
+        if (!n) { rest.push_back(i); continue; }
+        if (off > 4) for (u32 k = 0; k < a.corners; k++) { if (!has[k]) w[k] = {all.x / float(n), all.y / float(n)}; p.c[k].x = a.c[k].x + w[k].x; p.c[k].y = a.c[k].y + w[k].y; }
+        for (u32 k = 0; k < a.corners; k++) if (!has[k]) more.add(a.c[k], p.c[k].x - a.c[k].x, p.c[k].y - a.c[k].y);
+      }
+      if (more.places.empty()) break; more.ready(); auto& m = more.places; m.erase(std::unique(m.begin(), m.end(), [](const Ways::Place& a, const Ways::Place& b) { return a.at == b.at; }), m.end());
+      ways.places.insert(ways.places.end(), m.begin(), m.end()); ways.ready(); cut.swap(rest);
+    }
+  }
   void match(size_t from, size_t to, u32 parts) {
     if (parts < 2 || from == to || then.empty()) return;
     // Nothing goes from a picture made for one shape of the screen to one made for the other.
@@ -179,14 +340,46 @@ private:
     std::vector<bool> paired(to - from); for (auto& c : choices) if (!paired[c.n - from] && then[c.pick].taken == None) paired[c.n - from] = true, take(c.n, c.pick);
     for (u32 n : alikes) if (!paired[n - from]) rest.push_back(n);
     if (!choices.empty()) look(); views += view.known;                 // they may stand where the others did not, on something else than the same floor
-    // Bent models: the way from one order to the other stays the same along a model, so the shape before tells it for the next one.
-    std::sort(rest.begin(), rest.end(), [&](u32 a, u32 b) { return now[a].order < now[b].order; }); u32 shift = 0; Way last{0, 0}; bool led = false;
-    for (u32 n : rest) {
-      auto& a = now[n]; u32 pick = None; if (!a.chain) { left.push_back(n); continue; }
-      const Way w = led ? last : way(a.c[0]); float best = 48 * 48; auto [i, e] = chains.equal_range(a.chain);
-      for (; i != e; ++i) { auto& b = then[i->second]; if (b.taken != None || !alike(a, b) || bends(a, b.c)) continue; float d = distance(a, b, w); if (led && b.order - a.order != shift) d = d * 4 + 64; if (d < best) best = d, pick = i->second; }
-      if (pick == None) { left.push_back(n); continue; }
-      auto& b = then[pick]; b.taken = n; shift = b.order - a.order; last = {b.c[0].x - a.c[0].x, b.c[0].y - a.c[0].y}; led = true; found.push_back({n, pick, 2}); byOrder++; sure++;
+    // Bent models. The geometry unit got their corners in the same order, only that order begins at another number: every part of a model has
+    // one shift between the two pictures. One shape alone fits many others of its kind, so 32 shapes decide together: the shift with which
+    // they keep their outlines and colours best. The shifts to try come from some of the shapes, and from the parts before.
+    constexpr u32 Part = 32; constexpr float Bad = 64;
+    std::sort(rest.begin(), rest.end(), [&](u32 a, u32 b) { return now[a].order < now[b].order; });
+    std::vector<u32> bent; for (u32 n : rest) (now[n].chain ? bent : left).push_back(n);
+    auto unlike = [&](const Shape& a, const Shape& b, Way w) {
+      if (!alike(a, b)) return Bad;
+      float bend = 0, paint = 0; for (u32 k = 0; k < 3; k++) { const u32 o = (k + 1) % 3; const float dx = b.c[k].x - b.c[o].x - a.c[k].x + a.c[o].x, dy = b.c[k].y - b.c[o].y - a.c[k].y + a.c[o].y; bend = std::max(bend, dx * dx + dy * dy); paint += std::abs(a.c[k].r - b.c[k].r) + std::abs(a.c[k].g - b.c[k].g) + std::abs(a.c[k].b - b.c[k].b); }
+      const float dx = b.c[0].x - a.c[0].x - w.x, dy = b.c[0].y - a.c[0].y - w.y, far_ = dx * dx + dy * dy; if (far_ > 96 * 96) return Bad;
+      paint /= 9; return std::min(Bad, bend + paint * paint / 16 + far_ / 256);
+    };
+    // The shape of before with this shift. The same corners can be drawn twice, with another texture.
+    auto partner = [&](const Shape& a, u32 shift) { u32 pick = None; auto [i, e] = orders.equal_range(a.order + shift); for (; i != e; ++i) if (auto& b = then[i->second]; b.chain == a.chain && (pick == None || (then[pick].taken != None && b.taken == None))) pick = i->second; return pick; };
+    struct Try { float cost; u32 shift; }; struct Joint { u64 at; u32 n, k; }; std::vector<Joint> joints; std::vector<u32> shifts((bent.size() + Part - 1) / Part), pool; std::vector<bool> firm(shifts.size()); std::vector<Try> tries;
+    for (u32 part = 0; part < shifts.size(); part++) {
+      const u32 first = part * Part, end = std::min(first + Part, u32(bent.size())); pool.clear(); for (u32 k = 1; k <= 2 && k <= part; k++) pool.push_back(shifts[part - k]);
+      for (u32 n = first; n < end; n += 5) {
+        auto& a = now[bent[n]]; const Way w = way(a.c[0]); tries.clear(); auto [i, e] = chains.equal_range(a.chain);
+        for (; i != e; ++i) if (const float c = unlike(a, then[i->second], w); c < Bad) tries.push_back({c, then[i->second].order - a.order});
+        const size_t keep = std::min<size_t>(tries.size(), 4); std::partial_sort(tries.begin(), tries.begin() + std::ptrdiff_t(keep), tries.end(), [](const Try& x, const Try& y) { return x.cost != y.cost ? x.cost < y.cost : x.shift < y.shift; }); for (size_t k = 0; k < keep; k++) pool.push_back(tries[k].shift);
+      }
+      // Corners that meet now met before too, however the model bent.
+      joints.clear(); for (u32 n = first; n < end; n++) for (u32 k = 0; k < 3; k++) joints.push_back({spot(now[bent[n]].c[k]), n, k}); std::sort(joints.begin(), joints.end(), [](const Joint& a, const Joint& b) { return a.at != b.at ? a.at < b.at : a.n < b.n; });
+      float best = 1e30f; shifts[part] = pool.empty() ? 0 : pool[0]; std::vector<u32> seen;
+      for (u32 shift : pool) {
+        if (std::find(seen.begin(), seen.end(), shift) != seen.end()) continue; seen.push_back(shift);
+        float cost = 0; for (u32 n = first; n < end && cost < best; n++) { auto& a = now[bent[n]]; const u32 pick = partner(a, shift); cost += pick == None ? Bad : unlike(a, then[pick], way(a.c[0])); }
+        u32 held = 0, open = 0; for (size_t i = 1; i < joints.size() && cost < best; i++) if (auto &x = joints[i - 1], &y = joints[i]; x.at == y.at) {
+          const u32 p = partner(now[bent[x.n]], shift), q = partner(now[bent[y.n]], shift); if (p == None || q == None) continue;
+          const Corner &a = then[p].c[x.k], &b = then[q].c[y.k]; const bool meet = std::abs(a.x - b.x) < 1 && std::abs(a.y - b.y) < 1; held += meet; open += !meet; cost += meet ? 0 : Bad;
+        }
+        if (cost < best) best = cost, shifts[part] = shift, firm[part] = held >= open * 6;
+      }
+    }
+    for (u32 n = 0; n < bent.size(); n++) {
+      auto& a = now[bent[n]]; const u32 part = n / Part; const Way w = way(a.c[0]); u32 pick = None; float best = Bad;
+      for (u32 k : {part, part - 1, part + 1}) if (k < shifts.size() && firm[k]) { const u32 p = partner(a, shifts[k]); if (p == None || then[p].taken != None || !alike(a, then[p])) continue; const bool sure_ = k == part && firm[part]; if (distance(a, then[p], w) > 64 * 64) continue; if (!sure_ && bends(a, then[p].c)) continue; const float c = unlike(a, then[p], w); if (c < best || sure_) best = c, pick = p; if (k == part && pick != None) break; }
+      if (pick == None) { if (a.placed && !a.textured) loose.push_back(bent[n]); else left.push_back(bent[n]); continue; }   // a plain colour says nothing about which one it was
+      then[pick].taken = bent[n]; found.push_back({bent[n], pick, 2}); byOrder++; sure++;
     }
     std::sort(left.begin(), left.end()); u32 expected = 0;
     for (u32 n : left) {
@@ -202,14 +395,26 @@ private:
     }
     // Another place, or a cut to another camera: nothing to go through on the way there.
     // A view that jumps much farther than it moved before has been cut too. If it goes on like that it was only fast.
+    // Some games give the unit a street that is on its way already, and only what stays before the camera has points that last.
+    u32 inOrder = 0; for (auto& p : found) inOrder += p.trust == 2; if (inOrder * 5 > found.size()) look();
     std::vector<float> lengths; for (auto& p : found) if (now[p.mine].placed) { auto &a = now[p.mine].c[0], &b = then[p.theirs].c[0]; lengths.push_back(std::hypot(b.x - a.x, b.y - a.y)); }
     float usual = 0; if (!lengths.empty()) std::nth_element(lengths.begin(), lengths.begin() + std::ptrdiff_t(lengths.size() / 2), lengths.end()), usual = lengths[lengths.size() / 2];
-    const float allowed = 20 + 2 * speeds[apart > 1]; if (placed > 20) speeds[1] = speeds[0], speeds[0] = usual;
-    if (placed > 20 && (sure * 3 < placed || usual > allowed)) { cuts++; return; }
+    const float before_ = speeds[apart > 1], allowed = 20 + 2 * before_; if (placed > 20) speeds[1] = speeds[0], speeds[0] = usual;
+    const bool few = sure * 2 < placed && usual > 4 + 3 * before_;
+    if (placed > 20 && (sure * 3 < placed || few || usual > allowed)) { cuts++; return; }
     // Shapes that meet in a corner stay together: where they disagree about where it was, what most of them say, the surest ones above all.
-    struct Vote { u64 at; const Corner* c; u32 trust; }; std::vector<Vote> votes; votes.reserve(found.size() * 4);
+    struct Plan { u32 n, trust; bool fresh; Corner c[4]; }; std::vector<Plan> plans; plans.reserve(to - from); auto plan = [&](u32 n, const Corner* c, u32 trust, bool fresh = false) { Plan p; p.n = n; p.trust = trust; p.fresh = fresh; for (u32 k = 0; k < now[n].corners; k++) p.c[k] = c[k]; plans.push_back(p); };
+    struct Vote { u64 at; const Corner* c; u32 trust; }; std::vector<Vote> votes; std::vector<const Corner*> dropped; votes.reserve(found.size() * 4);
     for (auto& p : found) if (now[p.mine].placed) for (u32 k = 0; k < now[p.mine].corners; k++) if (auto& own = now[p.mine].c[k]; own.w != 1) votes.push_back({spot(own), &then[p.theirs].c[k], p.trust});
     std::stable_sort(votes.begin(), votes.end(), [](const Vote& a, const Vote& b) { return a.at < b.at; });
+    // A shape found only by its texture that disagrees with most of those it touches was another one.
+    { std::vector<u8> bad(found.size()); auto near_ = [&](const Corner& own) { const u64 at = spot(own); return std::lower_bound(votes.begin(), votes.end(), at, [](const Vote& v, u64 key) { return v.at < key; }); };
+      for (size_t n = 0; n < found.size(); n++) if (auto& p = found[n]; p.trust == 1 && now[p.mine].placed) {
+        u32 yes = 0, no = 0; for (u32 k = 0; k < now[p.mine].corners; k++) if (auto &own = now[p.mine].c[k], &old = then[p.theirs].c[k]; own.w != 1) for (auto v = near_(own); v != votes.end() && v->at == spot(own); ++v) if (v->c != &old) (std::abs(v->c->x - old.x) < 1 && std::abs(v->c->y - old.y) < 1 ? yes : no) += v->trust;
+        bad[n] = no > yes;
+      }
+      size_t good = 0; for (size_t n = 0; n < found.size(); n++) if (bad[n]) { loose.push_back(found[n].mine); then[found[n].theirs].taken = None; for (u32 k = 0; k < 4; k++) dropped.push_back(&then[found[n].theirs].c[k]); } else found[good++] = found[n];
+      found.resize(good); std::sort(dropped.begin(), dropped.end()); std::erase_if(votes, [&](const Vote& v) { return std::binary_search(dropped.begin(), dropped.end(), v.c); }); }
     size_t kept = 0; for (size_t i = 0, first = 0; i < votes.size(); i++) {                  // those that agree become one
       const Vote v = votes[i]; if (!kept || votes[kept - 1].at != v.at) first = kept; size_t j = first; while (j < kept && !(std::abs(votes[j].c->x - v.c->x) < 1 && std::abs(votes[j].c->y - v.c->y) < 1)) j++;
       if (j < kept) votes[j].trust += v.trust; else votes[kept++] = v;
@@ -218,27 +423,93 @@ private:
     auto chosen = [&](const Corner& own) -> const Corner* { if (own.w == 1) return nullptr; const u64 at = spot(own); auto s = std::lower_bound(votes.begin(), votes.end(), at, [](const Vote& v, u64 key) { return v.at < key; }); const Vote* best = nullptr; for (; s != votes.end() && s->at == at; ++s) if (!best || s->trust > best->trust) best = &*s; return best ? best->c : nullptr; };
     for (auto& p : found) {
       auto& a = now[p.mine]; Corner c[4], own[4]; for (u32 k = 0; k < a.corners; k++) { c[k] = own[k] = then[p.theirs].c[k]; if (a.placed) if (auto* b = chosen(a.c[k]); b && (std::abs(b->x - c[k].x) >= 1 || std::abs(b->y - c[k].y) >= 1)) c[k].x = b->x, c[k].y = b->y, c[k].w = b->w; }
-      go(a, bends(a, c) ? own : c, parts);
+      if (!bends(a, c)) plan(p.mine, c, p.trust); else if (p.trust > 1) plan(p.mine, own, p.trust); else loose.push_back(p.mine);
     }
     float bright = 0, was = 0; for (auto& p : found) if (now[p.mine].placed) for (u32 k = 0; k < now[p.mine].corners; k++) { auto &a = now[p.mine].c[k], &b = then[p.theirs].c[k]; bright += a.r + a.g + a.b; was += b.r + b.g + b.b; }
     const float fade = bright > 0 ? std::clamp(was / bright, 0.f, 2.f) : 1;   // the whole view gets darker or lighter, and new shapes with it
-    // What is new to the picture, or was cut in another way: its corners go with the shapes that share them, or with what is around.
-    for (u32 n : loose) {
-      auto& a = now[n]; Corner c[4], still[4]; bool known[4]{}, world = view.known; u32 hits = 0; Way sum{0, 0}; for (u32 k = 0; k < a.corners; k++) world = world && a.c[k].w != 1 && view.was(a.c[k], still[k]);
-      for (u32 k = 0; k < a.corners; k++) {
-        const Corner& own = a.c[k];
-        if (auto* b = chosen(own)) { c[k] = *b; known[k] = true; if (world && (std::abs(b->x - still[k].x) > 1.5f || std::abs(b->y - still[k].y) > 1.5f)) world = false; }     // it belongs to a thing that moves by itself
-        else if (own.id) { const Way w = way(own); float best = 24 * 24; auto [i, e] = points.equal_range(own.id); for (; i != e; ++i) { auto& b = then[i->second >> 2].c[i->second & 3]; const float dx = b.x - own.x - w.x, dy = b.y - own.y - w.y; if (dx * dx + dy * dy < best) best = dx * dx + dy * dy, c[k] = b, known[k] = true; } }
-        if (known[k]) hits++, sum.x += c[k].x - own.x, sum.y += c[k].y - own.y;
-      }
-      if (world) for (u32 k = 0; k < a.corners; k++) c[k] = still[k], known[k] = true;
-      for (u32 k = 0; k < a.corners; k++) if (!known[k]) { const Way w = hits ? Way{sum.x / float(hits), sum.y / float(hits)} : way(a.c[k]); c[k] = a.c[k]; c[k].x += w.x; c[k].y += w.y; }
-      for (u32 k = 0; k < a.corners; k++) c[k].r = std::min(a.c[k].r * fade, 255.f), c[k].g = std::min(a.c[k].g * fade, 255.f), c[k].b = std::min(a.c[k].b * fade, 255.f);
-      if (!world && bends(a, c)) { Corner middle = a.c[0]; for (u32 k = 1; k < a.corners; k++) middle.x += a.c[k].x, middle.y += a.c[k].y; middle.x /= float(a.corners); middle.y /= float(a.corners); const Way w = way(middle); for (u32 k = 0; k < a.corners; k++) c[k] = a.c[k], c[k].x += w.x, c[k].y += w.y; }
-      byPlace++; go(a, c, parts);
+    // What is new to the picture, was cut in another way, or belongs to a model that the game changed for another one. Shapes that touch
+    // are one thing, and each place has one way for all the shapes that meet there, so that nothing falls apart.
+    struct Spot { u64 at; Corner own, was; bool known; }; std::vector<Spot> spots; for (u32 n : loose) for (u32 k = 0; k < now[n].corners; k++) spots.push_back({spot(now[n].c[k]), now[n].c[k], {}, false});
+    std::sort(spots.begin(), spots.end(), [](const Spot& a, const Spot& b) { return a.at < b.at; }); spots.erase(std::unique(spots.begin(), spots.end(), [](const Spot& a, const Spot& b) { return a.at == b.at; }), spots.end());
+    auto find = [&](const Corner& c) { return u32(std::lower_bound(spots.begin(), spots.end(), spot(c), [](const Spot& s, u64 key) { return s.at < key; }) - spots.begin()); };
+    std::vector<u32> root(spots.size()), corner(loose.size() * 4); for (u32 i = 0; i < root.size(); i++) root[i] = i; auto top = [&](u32 i) { while (root[i] != i) i = root[i] = root[root[i]]; return i; };
+    for (u32 n = 0; n < loose.size(); n++) for (u32 k = 0; k < now[loose[n]].corners; k++) { corner[n * 4 + k] = find(now[loose[n]].c[k]); if (k) root[top(corner[n * 4 + k])] = top(corner[n * 4]); }
+    struct Thing { u32 known = 0, still = 0, places = 0, shapes = 0; float x = 0, y = 0, mx = 0, my = 0, left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f; bool world = false, whole = false; Way w{0, 0}; }; std::vector<Thing> things(spots.size());
+    for (u32 i = 0; i < spots.size(); i++) {
+      auto& s = spots[i]; auto& t = things[top(i)]; const Corner& own = s.own; Corner o; t.places++; t.mx += own.x; t.my += own.y; t.left = std::min(t.left, own.x); t.right = std::max(t.right, own.x); t.top = std::min(t.top, own.y); t.bottom = std::max(t.bottom, own.y);
+      if (auto* b = chosen(own)) s.was = *b, s.known = true;
+      else if (own.id) { const Way w = way(own); float best = 24 * 24; auto [k, e] = points.equal_range(own.id); for (; k != e; ++k) if (then[k->second >> 2].taken == None) { auto& b = then[k->second >> 2].c[k->second & 3]; const float dx = b.x - own.x - w.x, dy = b.y - own.y - w.y; if (dx * dx + dy * dy < best) best = dx * dx + dy * dy, s.was = b, s.known = true; } }
+      if (s.known) { t.known++; t.x += s.was.x - own.x; t.y += s.was.y - own.y; if (view.known && own.w != 1 && view.was(own, o) && std::abs(o.x - s.was.x) < 1.5f && std::abs(o.y - s.was.y) < 1.5f) t.still++; }
     }
+    for (u32 n = 0; n < loose.size(); n++) things[top(corner[n * 4])].shapes++;
+    for (u32 i = 0; i < things.size(); i++) if (auto& t = things[i]; t.places) {
+      const float mx = t.mx / float(t.places), my = t.my / float(t.places); t.world = view.known && t.known && t.still * 5 >= t.known * 4; t.w = t.known ? Way{t.x / float(t.known), t.y / float(t.known)} : way({mx, my, 1, 0, 0, 0, 0});
+      if (t.world || t.known * 4 >= t.places) continue;
+      // Hardly anything of it was there. It stays as the view has it until the whole picture is known, see mend.
+      if (!t.known && view.known && t.shapes < 4) t.world = true; else t.whole = true, t.w = {0, 0};
+    }
+    for (u32 i = 0; i < spots.size(); i++) {
+      auto& s = spots[i]; auto& t = things[top(i)]; Corner o; if (t.whole) s.known = false;
+      if (t.world && !s.known && s.own.w != 1 && view.was(s.own, o)) s.was = o, s.known = true; if (t.whole) s.was = s.own, s.was.x += t.w.x, s.was.y += t.w.y, s.known = true;
+    }
+    std::vector<Sum> sums(spots.size()); for (u32 pass = 0; pass < 4; pass++) {      // the others go with their neighbours
+      bool any = false; for (u32 n = 0; n < loose.size(); n++) for (u32 k = 0; k < now[loose[n]].corners; k++) if (!spots[corner[n * 4 + k]].known) for (u32 o = 0; o < now[loose[n]].corners; o++) if (auto& b = spots[corner[n * 4 + o]]; b.known) { auto& u = sums[corner[n * 4 + k]]; u.x += b.was.x - b.own.x; u.y += b.was.y - b.own.y; u.n++; any = true; }
+      if (!any) break; for (u32 i = 0; i < spots.size(); i++) if (auto& s = spots[i]; !s.known && sums[i].n) s.was = s.own, s.was.x += sums[i].x / float(sums[i].n), s.was.y += sums[i].y / float(sums[i].n), s.known = true;
+    }
+    for (u32 n = 0; n < loose.size(); n++) {
+      auto& a = now[loose[n]]; Corner c[4]; const auto& t = things[top(corner[n * 4])];
+      for (u32 k = 0; k < a.corners; k++) { auto& s = spots[corner[n * 4 + k]]; if (s.known) c[k] = s.was; else c[k] = a.c[k], c[k].x += t.w.x, c[k].y += t.w.y; }
+      if (!t.world && !t.whole && bends(a, c)) for (u32 k = 0; k < a.corners; k++) c[k] = a.c[k], c[k].x += t.w.x, c[k].y += t.w.y;
+      for (u32 k = 0; k < a.corners; k++) c[k].r = std::min(a.c[k].r * fade, 255.f), c[k].g = std::min(a.c[k].g * fade, 255.f), c[k].b = std::min(a.c[k].b * fade, 255.f);
+      byPlace++; plan(loose[n], c, 0, t.whole);
+    }
+    mend(plans, view, fade); for (auto& p : plans) {
+      auto& a = now[p.n]; go(a, p.c, parts); if (!view.known) continue;
+      for (u32 k = 0; k < a.corners && a.moves; k++) if (Corner o; a.c[k].w != 1 && view.was(a.c[k], o)) a.moves = std::hypot(o.x - p.c[k].x, o.y - p.c[k].y) > 2 + std::hypot(o.x - a.c[k].x, o.y - a.c[k].y) / 4;
+    }
+    // Under it, what has left the screen since. Without it the empty corners would show the colour behind everything.
+    u32 first = None; if (!under) for (size_t n = from; n < to && first == None; n++) if (now[n].placed && now[n].first != None) first = u32(n);
+    if (View back; first != None) {
+      under = true; const bool known = view.back(back);
+      const size_t old = gone.size();
+      // The order in which things are drawn says what hides what, so each one goes among those that were drawn around it then.
+      std::vector<u32> line; for (auto& s : then) if (s.placed && s.taken != None && s.taken >= from && s.taken < to && now[s.taken].first != None) line.push_back(now[s.taken].first);
+      // A shape that was found, but lies beside the screen now, is not in the drawing list either. Its way is known. One that was only taken for another with the same texture is missing as well.
+      std::vector<u32> of(to - from, None); for (u32 i = 0; i < plans.size(); i++) of[plans[i].n - from] = i;
+      enum class Fate { Here, Beside, Missing }; auto fate = [&](const Shape& s) {
+        if (s.taken == None || s.taken < from || s.taken >= to) return s.taken == None ? Fate::Missing : Fate::Here;
+        const u32 i = of[s.taken - from]; if (i == None) return Fate::Here;
+        for (u32 k = 0; k < s.corners; k++) if (std::abs(plans[i].c[k].x - s.c[k].x) > 4 || std::abs(plans[i].c[k].y - s.c[k].y) > 4) return plans[i].trust > 1 ? Fate::Here : Fate::Missing;
+        return now[s.taken].first == None ? Fate::Beside : Fate::Here;
+      };
+      // A map or a mirror has an area of its own. Those of the picture before are now where the shapes found in them are.
+      struct Area { const Shape *then, *now; }; std::vector<Area> areas; auto same = [](const Shape& a, const Shape& b) { return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom; };
+      for (auto& s : then) if (s.placed && s.taken != None && s.taken >= from && s.taken < to && now[s.taken].right - now[s.taken].left == s.right - s.left && now[s.taken].bottom - now[s.taken].top == s.bottom - s.top && std::none_of(areas.begin(), areas.end(), [&](const Area& o) { return same(*o.then, s); })) areas.push_back({&s, &now[s.taken]});
+      // One without a depth goes as what it touched.
+      Ways ways; for (auto& s : then) if (s.placed && s.taken != None && s.taken >= from && s.taken < to) if (const u32 i = of[s.taken - from]; i != None && plans[i].trust > 1) for (u32 k = 0; k < s.corners; k++) if (s.c[k].w != 1) ways.add(s.c[k], now[s.taken].c[k].x - s.c[k].x, now[s.taken].c[k].y - s.c[k].y);
+      ways.ready(); size_t come = 0; for (auto& s : then) {
+        const bool listed = s.taken != None && s.placed && s.taken >= from && s.taken < to && now[s.taken].first != None; come += listed; if (s.kept == None) continue;
+        const Fate f = fate(s); const bool flat = s.c[0].w == 1 || s.c[1].w == 1 || s.c[2].w == 1; if (f == Fate::Here || (f == Fate::Missing && !flat && (s.moves || !known))) continue;
+        Way goes[3], mean{0, 0}; bool has[3]{}; if (flat) { u32 n = 0; for (u32 k = 0; k < 3; k++) if ((has[k] = ways.look(s.c[k], goes[k]))) mean.x += goes[k].x, mean.y += goes[k].y, n++; if (!n) continue; mean.x /= float(n); mean.y /= float(n); }
+        const auto area = std::find_if(areas.begin(), areas.end(), [&](const Area& o) { return same(*o.then, s); }); if (area == areas.end()) continue;
+        const Shape& a = *area->now; const float w = float(a.right - a.left + 1), h = float(a.bottom - a.top + 1);
+        u32 around[8], many = 0; for (size_t k = come > 4 ? come - 4 : 0; k < std::min(come + 4, line.size()); k++) around[many++] = line[k]; std::sort(around, around + many);
+        Gone g{s.kept, many ? around[many / 2] : now[first].first, parts, {}, {}, {}, {}, {}, {}, fade > 0.1f ? 1 / fade : 1, a.left, a.top, a.right, a.bottom}; bool all = true, out = f == Fate::Beside; Corner o;
+        for (u32 k = 0; k < 3 && all; k++) {
+          if (flat) o = s.c[k], o.w = 1, o.x += has[k] ? goes[k].x : mean.x, o.y += has[k] ? goes[k].y : mean.y; else if (f == Fate::Beside) o = now[s.taken].c[k], all = o.w != 1; else all = back.was(s.c[k], o);
+          out |= o.x < 0 || o.y < 0 || o.x > w || o.y > h; g.x[k] = s.c[k].x + float(a.left); g.y[k] = s.c[k].y + float(a.top); g.w[k] = flat ? 1 : s.c[k].w; g.x1[k] = o.x + float(a.left); g.y1[k] = o.y + float(a.top); g.w1[k] = o.w;
+        }
+        if (all && out) gone.push_back(g);
+      }
+      std::stable_sort(gone.begin() + std::ptrdiff_t(old), gone.end(), [](const Gone& a, const Gone& b) { return a.before < b.before; });
+    }
+    if (!check) return;
+    std::sort(finals.begin(), finals.end(), [](const Final& a, const Final& b) { return a.at < b.at; }); u32 split = 0;
+    for (size_t i = 0, j = 0; i < finals.size(); i = j) { bool open = false; for (j = i; j < finals.size() && finals[j].at == finals[i].at; j++) open |= std::abs(finals[j].x - finals[i].x) > 1.5f || std::abs(finals[j].y - finals[i].y) > 1.5f; split += open; }
+    finals.clear(); torn += split; worst = std::max(worst, split); tears.push_back(split);
   }
   void go(const Shape& a, const Corner* c, u32 parts) {
+    if (check && a.placed) for (u32 k = 0; k < a.corners; k++) if (a.c[k].w != 1) finals.push_back({spot(a.c[k]), c[k].x, c[k].y});
     bool any = false; for (u32 k = 0; k < a.corners; k++) any |= c[k].x != a.c[k].x || c[k].y != a.c[k].y || c[k].r != a.c[k].r || c[k].g != a.c[k].g || c[k].b != a.c[k].b;
     if (!any) return;
     static constexpr u8 Order[] = {0, 1, 2, 1, 2, 3}; const float l = a.left, t = a.top;

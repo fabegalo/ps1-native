@@ -16,8 +16,12 @@ public:
   bool scene = false, shown = false;                                   // whether the geometry unit makes room, and whether the picture on the screen was drawn so
   u32 frames = 0, changes = 0; float part = 0, holes = 0, painted = 0;                         // for reports: wide pictures, changes of shape, the part of the picture that is a 3D scene, and the parts of its sides with nothing and with flat art
 
+  bool turning() const { return since < 8; }                          // the unit changed a few frames ago: the game may still draw what it calculated before
   s32 across() const { return scene ? s32(4096 * 4 / (3 * aspect) + 0.5f) : 4096; }
-  float shape() const { return shown ? aspect : 4.f / 3; }
+  float shape() const { return shown && open ? aspect : 4.f / 3; }
+  // The part of the picture's width to show. A picture made with room holds in its middle what the 4:3 one would be. Until the game has shown
+  // that it fills the sides only that part is on the screen, so going back to 4:3 changes nothing that anybody sees.
+  float middle() const { return shown && !open ? 4 / (3 * aspect) : 1; }
 
   // The key of the person: leaves the wide picture, or asks for it even from a game that does not fill it.
   void toggle(float wanted) { if (aspect && !refused) aspect = 0; else { aspect = wanted; insist = refused; refused = false; } empty = tries = 0; }
@@ -44,7 +48,7 @@ public:
   // Once per frame, with the picture that goes to the screen.
   void frame(const Gpu::Display& d) {
     if (!aspect) { scene = shown = false; return; }
-    const bool was = shown; if (d.off || !d.width || !d.height) { frames += shown; return; }
+    const float was = shape(); if (d.off || !d.width || !d.height) { frames += shape() > 1.4f; return; }
     u32 all = 0, kinds[4]{}; if (!d.deep) each(float(d.x), float(d.y), float(d.x + d.width), float(d.y + d.height), [&](u8& p, float, float) { all++; kinds[p]++; });
     // The sides are the new parts. They are holes where the middle of the same line has a scene and nothing was drawn beside it.
     u32 lines = 0, bare = 0, edges = 0, flat_ = 0; const float room = (1 - 4 / (3 * aspect)) / 2;
@@ -56,24 +60,29 @@ public:
     holes = lines ? float(bare) / float(lines) : 0;
     painted = edges ? float(flat_) / float(edges) : 0;
     part = all ? float(kinds[Solid] + kinds[Made]) / float(all) : 0;
-    if (shown && holes > Holes && !insist) { filled = 0; if (++empty == Patience) refused = true, tries++; } else if (shown) empty = 0;
+    if (shown && holes > Holes && !insist) { filled = 0; if (++empty == Patience) refused = true, trust = false, tries++; } else if (shown) empty = 0;
     // A large thing that flies past covers a painted view for a moment only.
     if (part < 0.01f) behind = 0; else if (painted >= Painted) behind = Pause; else if (behind) behind--;
     const bool full = (scene || shown || !behind) && part >= (scene || shown ? Leave : Enter) && painted < (scene || shown ? Painted + 0.2f : Painted);
     // Another scene gets another chance: one page of a menu says nothing about the game. A game that leaves its sides empty again and again does not.
-    if (shown && holes <= Holes && lines && ++filled >= Trusted) tries = 0; if (!full && refused && tries < Tries) refused = false, empty = 0;
+    if (shown && holes <= Holes && lines && ++filled >= Trusted) tries = 0, trust = true; if (!full && refused && tries < Tries) refused = false, empty = 0;
     // A new picture begins when the screen shows another place. The unit changes then, so that no picture is made half in one shape and half in the other.
     const u64 place = u64(d.x) << 32 | d.y; const bool turned = place != screen; screen = place; const bool wanted = !refused && full;
-    if (wanted == scene) waiting = 0; else if (turned || !part || ++waiting > 4) scene = wanted, waiting = 0;
+    since = std::min(since + 1, 100u); if (wanted == scene) waiting = 0; else if (turned || !part || ++waiting > 4) scene = wanted, waiting = since = 0;
     shown = full && kinds[Made] > 0 && kinds[Made] >= kinds[Solid];     // whatever comes next, a picture made with room has to be shown with it
-    frames += shown; changes += shown != was;
+    if (!shown) open = false, age = good = 0;
+    else {
+      good = holes <= Holes ? good + 1 : 0; if (age < Patience) age++, open &= good > 0;
+      open |= insist || good >= Patience || (trust && good);
+    }
+    frames += shape() > 1.4f; changes += shape() != was;
   }
 
 private:
   enum : u8 { Bare, Flat, Solid, Made };                               // one colour, flat art, a scene, and a scene drawn while the geometry unit made room
   static constexpr u32 Step = 8, Columns = 1024 / Step, Rows = 512 / Step; static constexpr float Enter = 0.4f, Leave = 0.1f, Holes = 0.1f, Painted = 0.6f;
-  static constexpr u32 Patience = 8, Tries = 2, Trusted = 240, Pause = 45;         // pictures with empty sides before the game goes back to 4:3, how many scenes may do that, pictures with full sides that make up for it, and how long a painted view counts after it was seen
-  u32 empty = 0, tries = 0, filled = 0, waiting = 0, behind = 0; u64 screen = ~u64(0);
+  static constexpr u32 Patience = 8, Tries = 2, Trusted = 240, Pause = 45;         // pictures with empty sides before the game goes back to 4:3, how many scenes may do that, pictures with full sides that make up for it, and how long a painted view counts after it was seen. A scene opens to its sides after as many pictures with full ones, or at once in a game that is known for them
+  u32 empty = 0, tries = 0, filled = 0, waiting = 0, since = 100, behind = 0, age = 0, good = 0; bool open = false, trust = false; u64 screen = ~u64(0);
   u8 points[Rows * Columns]{};
 
   static float side(const Follower::Vertex& a, const Follower::Vertex& b, float x, float y) { return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x); }

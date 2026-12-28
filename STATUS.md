@@ -16,10 +16,24 @@ An option of Enhanced for every game alike, off by default. It draws pictures be
 | Driver 2, scenes and on foot | 331 | 2.91 | 6.45 | 4.83 |
 | Driver 2, driving in 16:9 | 143 | 3.40 | 11.89 | 9.48 |
 
-- What still goes wrong for one picture: a wire or a wheel that looks like others may come from the wrong one, and thin gaps can show between pieces of ground at a sudden camera move.
 - At 120 in a window, the second picture came 8.75 ms after the first on average, and the console kept 16.72 ms. Crash Bandicoot at 8 times took 3.5 ms of work a frame, 2.2 without the option, and 15.4 ms in the slowest hundredth.
 - With the option on, original pictures and memory cards of Crash Bandicoot and Stuart Little 2 are the same. With it off, 82 pictures and cards of the four games were identical to the version before, and the work per frame was too. That was before the change to thin lines below.
 - Not tried: other graphics cards, films at 120 seen by a person, Linux and macOS with a window. The matching itself passes its test on Linux x64.
+
+### Broken pictures in between · 2026-12-28
+
+- When a game changed a character for another model, as Crash does in most poses, the picture in between showed him in pieces. What meets now also met before, in every picture: of the corners that shapes share, 7.0 a picture came apart in the tested scenes of Crash Bandicoot, 2.7 of Driver 2 and 0.6 of Stuart Little 2, and now none (`--tears on`). A model without a counterpart moves in one piece, or stays where it stands.
+- While running, corners of the screen flashed in the colour behind the scene, because the game no longer draws what has just left the screen. The pictures in between now draw it again from the picture before.
+- The movement of the scenery is taken from what covers most of the screen. A car that the camera follows was taken for it before.
+- Points of a made picture that look like nothing near them in the picture before or after fell from 22 to 7 a picture in Crash Bandicoot, from 10 to 4 in Stuart Little 2 and from 7 to 2 in Driver 2, of 172,800.
+- Against real pictures at twice the distance the result is about as before (2.02 after 1.98 in Crash Bandicoot, 2.95 in Stuart Little 2 both times, 1.92 after 1.94 in Driver 2). A new pose cannot be half made, so it appears at once.
+- 40 original pictures and the memory cards of the four games are identical to version e4254b4. At 16 times, 16:9 and 120 pictures, Crash Bandicoot kept its pace with a median of 2.1 ms of work a frame and 16.4 ms at p99, no more than before.
+- Pieces of floor near the camera turned black for one picture while the view moved: the game still gave them, but beside the screen, so they were not drawn on their way out. In the bedroom of Stuart Little 2, bad points went from 19 to 5 a picture. Pieces that the game cut itself are filled in as well. In Driver 2 nothing was filled in, because the area of the map was taken for the whole screen: one street there went from 7.7 to 4.6.
+- A camera that jumps a short way, with most of the scene new, now counts as a cut. A character that the game cuts at the side of the screen keeps its shape: the cut pieces go with what they touch.
+- In the game's own pictures, a texture could bend or a fire escape turn into a thick frame for a moment, when a corner took its depth from another object at the same pixel. Corners of the same model now come first, and a lone corner of another one at quite another depth is dropped.
+- When 16:9 turned on, the first picture could mix shapes made for both formats, as at the map of Crash Bandicoot. They now share one.
+- Against real pictures at twice the distance, at 2 times and 16:9, a played stretch of Stuart Little 2 went from 2.20 to 1.92. Crash Bandicoot has 2.43 after 2.36. Driver 2 did not change. 56 original pictures and the memory cards of the four games are identical, and the work per frame at 16 times is about the same as in the published version.
+- Known limits in 16:9: menu text that slides in is cut at the old 4:3 edge for about three pictures, and the new sides can show the background where the game draws no scenery.
 
 ## Thin lines in scenery · 2026-12-27
 
@@ -27,6 +41,11 @@ An option of Enhanced for every game alike, off by default. It draws pictures be
 - Other lines came from gaps smaller than a console pixel inside models, and from rows of texels that the console never shows. Solid 3D shapes now reach 0.3 of a pixel farther out and hidden texels stay hidden. This closed the lines on the car and the driver in Driver 2, most of the gap between arm and body of Crash, and the black line across his options page.
 - In 16:9, entering that options page showed squeezed pictures for a moment, and its empty sides turned 16:9 off for the rest of the session. The change is clean now, and a scene that fails is tried once more. The painted title view stays 4:3 instead of being stretched. The levels still go back to 4:3, because the game does not draw their sides. Driver 2 and Stuart Little 2 stay wide.
 - 47 original pictures and memory cards of the four games are identical to the version before. At 16 times, 16:9 and 120 pictures, Crash Bandicoot kept a 16.7 ms pace on an RTX 4070, with a median of 3.2 ms of work a frame and 17.7 ms at p99.
+- Fine lines were left where two pieces of scenery meet, stronger with sharpness on. Each piece blended only its own texture. Neighbours with the same light now blend into each other. Across the sand the step between two pixels fell from 22 to about the slope around it.
+- The light around bright letters ended in a visible box. It now fades to nothing.
+- A page of a menu no longer shows wide for a moment before it goes back to 4:3: until the sides are known to be full, only the 4:3 middle is on the screen.
+- With `--cpu 300` the opening film of Stuart Little 2 was cut and shifted, also in the original picture. Films now keep the processor's own speed.
+- After these four changes, 40 original pictures and the memory cards of the four games are identical to version e4254b4, and the work per frame at 16 times is the same (three alternating runs, median 1.7 to 3.2 ms in both). The pictures between the game's own at 120 FPS were looked at as well.
 
 ## Picture, speed and sound options · 2026-12-27
 

@@ -183,6 +183,8 @@ static void sound() {
 static void processor() {
   static Machine m; static constexpr u32 words[1] = {0}; static const Block block{0x80001000, 100, words, [](Core& c) -> u32 { retire(c, 100); return 0x80001000; }};
   for (u32 speed : {100u, 150u, 400u}) { m.reset(); m.speed = speed; for (int i = 0; i < 300; i++) m.run(block); CHECK(m.cycles == 300 * 100 * CyclesPerInstruction * 100 / speed); CHECK(m.retired == 30000); }
+  // A film keeps the console's own speed from its first block on: its program and the video decoder wait for each other.
+  m.reset(); m.speed = 300; m.mdec.decoded++; for (int i = 0; i < 300; i++) m.run(block); CHECK(m.cycles == 300 * 100 * CyclesPerInstruction);
   m.speed = 100; m.reset();
 }
 

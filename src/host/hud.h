@@ -24,6 +24,8 @@ public:
     u32& was = stamps[h & (Stamps - 1)]; same += was + 1 == picture; was = picture; return maybe;
   }
   bool over() const { return all && made; }
+  bool any() const { return all; }
+  float middle() const { return float(left) + float(right - left + 1) / 2; }
   bool other(const Follower::Draw& d) const { return all && (d.left > right || d.right < left || d.top > bottom || d.bottom < top); }   // drawing went on to the next picture
   bool covers(u32 x, u32 y, u32 w, u32 h) const { return all && s32(x) <= left && s32(y) <= top && s32(x + w) > right && s32(y + h) > bottom; }
   // The screen is drawn at its own pace and may show the picture before while this one is half done. It is complete when it is shown, or when nothing more comes.

@@ -17,8 +17,9 @@ Follower::Vertex see(Place p, const Camera& c, u32 id, u32 order) {
 struct World {
   Motion m; u32 list = 0, order = 1, picture = 0; std::vector<std::pair<Follower::Vertex, Follower::Vertex>> wanted; Follower::Draw d{};
   void begin() { const bool odd = picture++ & 1; d = {}; d.left = 0; d.right = 319; d.top = odd ? 240 : 0; d.bottom = d.top + 239; d.placed = d.all = true; m.moved.clear(); wanted.clear(); list = 0; }
-  void triangle(const Place* now, const Place* then, const Camera& a, const Camera& b, const u32* ids) {
+  void triangle(const Place* now, const Place* then, const Camera& a, const Camera& b, const u32* ids, bool listed = true) {
     Follower::Vertex v[3]; for (u32 i = 0; i < 3; i++) { v[i] = see(now[i], b, ids[i], ids[i] ? order++ : 0); auto o = see(then[i], a, ids[i], 0); Follower::Vertex half = v[i]; half.w = (v[i].w + o.w) / 2; half.x = (v[i].x * v[i].w + o.x * o.w) / 2 / half.w; half.y = (v[i].y * v[i].w + o.y * o.w) / 2 / half.w; wanted.push_back({v[i], half}); v[i].y += float(d.top); }
+    if (!listed) { m.shape(d, v, 3, Motion::None, Motion::None); wanted.resize(list); return; }                // beside the screen: nothing to draw
     m.shape(d, v, 3, list, Motion::None); list += 3;
   }
   // The furthest that a corner is from where it should be.
@@ -48,6 +49,101 @@ void world() {
   CHECK(w.m.views > 4);
 }
 
+// A game changes a model for another one, with other shapes in another pose. In between it is one of them in one piece, and stands on the same feet.
+void swapped() {
+  World w; w.m.rate = 1; w.m.most = 3; const Camera eye{0, 0, 0, 0};
+  auto body = [](u32 i, u32 j, bool bowed) { const float a = float(i) * 0.7f, h = float(j) * 14, lean = bowed ? h * h / 160 : 0; return Place{std::cos(a) * (30 + float(j % 3) * 9) + (bowed ? 5 * std::sin(h) : 0), 100 - h * (bowed ? 0.72f : 1) , 700 - lean + std::sin(a) * 30}; };
+  for (u32 n = 0; n < 9; n++) {
+    const bool bowed = n >= 6; w.begin();
+    for (u32 j = 0; j < 6; j++) for (u32 i = 0; i < 8; i++) { const float x = float(i) * 200 - 700, z = float(j) * 200 + 700; const Place p[] = {{x, 150, z}, {x + 200, 150, z}, {x, 150, z + 200}}; const u32 k = (j * 8 + i) * 3 + 100, ids[] = {k, k + 1, k + 2}; w.triangle(p, p, eye, eye, ids); }
+    const u32 from = w.list; std::vector<Follower::Vertex> own; u32 id = 5000 + n * 1000; if (bowed) w.order += 37;
+    for (u32 j = 0; j < 9; j++) for (u32 i = 0; i < 9; i++) for (u32 half = 0; half < 2; half++) {
+      if (bowed && (i * 5 + j * 3 + half) % 7 == 0) continue;                                // seen from another side, some shapes are hidden
+      const u32 a = bowed ? (i * 2) % 9 : i, b = bowed ? 8 - j : j; const u32 c[3][2] = {{a + half, b}, {a + 1, b + half}, {a, b + 1}}; Place p[3]; u32 ids[3]; for (u32 k = 0; k < 3; k++) p[k] = body(c[k][0] % 9, c[k][1], bowed), ids[k] = id + c[k][0] % 9 + c[k][1] * 9;
+      w.triangle(p, p, eye, eye, ids);
+    }
+    auto shape = w.wanted; const float top = float(w.d.top); w.m.resolve();
+    if (n == 6) {
+      std::vector<Follower::Vertex> then; for (auto& v : shape) then.push_back(v.first); for (auto& p : w.m.moved) then[p.at].x = p.x, then[p.at].y = p.y - top;
+      float worst = 0, away = 0; for (u32 i = from; i < w.list; i += 3) for (u32 k = 0; k < 3; k++) {
+        const auto &a = shape[i + k].first, &b = shape[i + (k + 1) % 3].first, &c = then[i + k], &d = then[i + (k + 1) % 3];
+        worst = std::max(worst, std::abs(std::hypot(a.x - b.x, a.y - b.y) - std::hypot(c.x - d.x, c.y - d.y))); away = std::max(away, std::hypot(a.x - c.x, a.y - c.y));
+      }
+      if (worst > 1 || away > 4) printf("another model: sides change by %.2f pixels, corners go %.2f\n", worst, away); CHECK(worst <= 1); CHECK(away <= 4);
+    }
+    w.show();
+  }
+}
+
+// The game leaves out what is no longer on the screen. What was still seen on the way there comes back, at its place.
+// So does what the game still gives, but that lies beside the screen now.
+// A map drawn first, in a small area of its own, changes nothing.
+void left(bool given, bool map) {
+  World w; w.m.rate = 1; w.m.most = 3; std::vector<u32> tiles, kept; u32 gone = 0, seen = 0;
+  for (u32 n = 0; n < 8; n++) {
+    const Camera a{float(n ? n - 1 : 0) * 40, 0, 0, 0}, b{float(n) * 40, 0, 0, 0}; w.begin(); tiles.clear();
+    if (map) { const Place p[] = {{-300, -200, 900}, {-200, -200, 900}, {-300, -100, 900}}; const u32 ids[] = {1, 2, 3}; const auto all = w.d; w.d.left = 240; w.d.right = 303; w.triangle(p, p, b, b, ids); w.d = all; tiles.push_back(999); }
+    for (u32 j = 0; j < 5; j++) for (u32 i = 0; i < 16; i++) {
+      const float x = float(i) * 100 - 700, z = float(j) * 100 + 600; const Place p[] = {{x, 150, z}, {x + 100, 150, z}, {x, 150, z + 100}}; const u32 k = (j * 16 + i) * 3 + 100, ids[] = {k, k + 1, k + 2};
+      if (see(p[1], b, 0, 0).x > 0 && see(p[0], b, 0, 0).x < 320) tiles.push_back(j * 16 + i), w.triangle(p, p, a, b, ids); else if (given) w.triangle(p, p, a, b, ids, false);
+    }
+    const auto before = kept; const u32 base = u32(kept.size()); w.m.keep([&](u32 first) { kept.push_back(tiles[first / 3]); return u32(kept.size()) - 1; }); w.finish();
+    if (n >= 3) for (auto& g : w.m.gone) {
+      CHECK(g.points < base); const u32 t = kept[g.points]; gone++; CHECK(std::find(tiles.begin(), tiles.end(), t) == tiles.end());
+      const float x = float(t % 16) * 100 - 700, z = float(t / 16) * 100 + 600; const Place p[] = {{x, 150, z}, {x + 100, 150, z}, {x, 150, z + 100}};
+      for (u32 k = 0; k < 3; k++) { const auto now = see(p[k], b, 0, 0), then = see(p[k], a, 0, 0); CHECK(std::abs(g.x1[k] - now.x) < 0.5f); CHECK(std::abs(g.x[k] - then.x) < 0.5f); }
+    }
+    if (n >= 3) for (u32 t = 0; t < 80; t++) { const float x = float(t % 16) * 100 - 700, z = float(t / 16) * 100 + 600; seen += see({x + 100, 150, z}, a, 0, 0).x > 0 && see({x + 100, 150, z}, b, 0, 0).x <= 0; }
+    w.show();
+  }
+  CHECK(seen > 3); CHECK(gone == seen);
+}
+
+// The same for a piece that the game cut itself. It has no depth and goes as the corners that it shared.
+void cutoff() {
+  World w; w.m.rate = 1; w.m.most = 3; Follower::Vertex old[3]{}, next[2]{}; u32 pieces = 0, last = 0;
+  for (u32 n = 0; n < 8; n++) {
+    const Camera a{float(n ? n - 1 : 0) * 40, 0, 0, 0}, b{float(n) * 40, 0, 0, 0}, c{float(n + 1) * 40, 0, 0, 0}; w.begin(); const bool had = pieces; pieces = 0;
+    for (u32 j = 0; j < 5; j++) for (u32 i = 0; i < 16; i++) {
+      const float x = float(i) * 100 - 700, z = float(j) * 100 + 600; const Place p[] = {{x, 150, z}, {x + 100, 150, z}, {x, 150, z + 100}}; const u32 k = (j * 16 + i) * 3 + 100, ids[] = {k, k + 1, k + 2}; w.triangle(p, p, a, b, ids);
+      if (const auto e = see(p[0], b, 0, 0); j == 2 && !pieces && e.x > 0 && e.x < 60) {
+        auto d = w.d; old[0] = e; old[1] = see(p[2], b, 0, 0); old[2] = e; old[2].x -= 40; next[0] = see(p[0], c, 0, 0); next[1] = see(p[2], c, 0, 0);
+        Follower::Vertex v[3]; for (u32 q = 0; q < 3; q++) { old[q].x = std::floor(old[q].x); old[q].y = std::floor(old[q].y); old[q].w = 1; w.wanted.push_back({old[q], old[q]}); v[q] = old[q]; v[q].y += float(d.top); } d.textured = true; d.page = n; w.m.shape(d, v, 3, w.list, Motion::None); last = w.list; w.list += 3; pieces++;
+      }
+    }
+    const auto were = std::pair{old[0], next[0]}; static std::pair<Follower::Vertex, Follower::Vertex> before; static u32 id = 0; const u32 base = n * 1000; w.m.keep([&](u32 first) { return base + first; }); w.finish();
+    if (n >= 4 && had) { bool seen = false; for (auto& g : w.m.gone) if (g.points == id) { seen = true; CHECK(g.w[0] == 1 && g.w1[0] == 1); CHECK(std::abs(g.x[0] - before.first.x) < 0.01f); CHECK(std::abs(g.x1[0] - before.second.x) < 1.5f); CHECK(std::abs(g.x1[2] - g.x[2] - g.x1[0] + g.x[0]) < 8); } CHECK(seen); }
+    before = were; id = base + last; w.show();
+  }
+}
+
+// The view jumps a little, and most of what is seen is new: a cut. The same step with a world that stays is a movement.
+void jump() {
+  for (const bool cut : {false, true}) {
+    World w; w.m.rate = 1; w.m.most = 3;
+    for (u32 n = 0; n < 8; n++) {
+      const Camera a{n > 6 ? 60.f : 0.f, 0, 0, 0}, b{n > 5 ? 60.f : 0.f, 0, 0, 0}; w.begin();
+      for (u32 j = 0; j < 6; j++) for (u32 i = 0; i < 8; i++) { const float x = float(i) * 200 - 700, z = float(j) * 100 + 1000; const Place p[] = {{x, 150, z}, {x + 200, 150, z}, {x, 150, z + 100}}; const u32 k = (j * 8 + i) * 3 + 100 + (cut && n > 5 && (i + j) % 5 > 1 ? 5000 : 0), ids[] = {k, k + 1, k + 2}; w.d.textured = true; w.d.page = k > 5000; w.triangle(p, p, a, b, ids); }
+      const u32 cuts = w.m.cuts; w.finish(); if (n == 6) { CHECK(w.m.cuts == cuts + cut); CHECK(w.m.moved.empty() == cut); } else if (n > 2) CHECK(w.m.cuts == cuts); w.show();
+    }
+  }
+}
+
+// At the edge of the screen a game cuts the shapes of a thing itself. The pieces have no depth and whole places, and stay with the thing.
+void pieces() {
+  World w; w.m.rate = 1; w.m.most = 3; const Camera eye{0, 0, 0, 0}; const float step = -33;
+  for (u32 n = 0; n < 9; n++) {
+    w.begin(); auto at = [&](u32 i, u32 j, float back) { return Place{float(i) * 30 + 60 + (float(n) - back) * step, float(j) * 30 - 60, 800 + float((i * 3 + j) % 4) * 5}; };
+    for (u32 j = 0; j < 4; j++) for (u32 i = 0; i < 6; i++) { const Place p[] = {at(i, j, 0), at(i + 1, j, 0), at(i, j + 1, 0)}, q[] = {at(i, j, 1), at(i + 1, j, 1), at(i, j + 1, 1)}; const u32 k = (j * 6 + i) * 3 + 100, ids[] = {k, k + 1, k + 2}; w.triangle(p, q, eye, eye, ids); }
+    const u32 from = w.list; std::vector<Follower::Vertex> own; for (u32 j = 0; j < 4; j++) {     // another cut each time
+      const auto a = see(at(0, j, 0), eye, 0, 0), b = see(at(0, j + 1, 0), eye, 0, 0); const float part = 0.3f + 0.1f * float((n + j) % 5); Follower::Vertex v[3] = {a, b, {a.x + (b.x - a.x) * part - 9, a.y + (b.y - a.y) * part, 1, 128, 128, 128, 0, 0, 0, 0}};
+      for (auto& c : v) { c.x = std::floor(c.x); c.y = std::floor(c.y); c.w = 1; w.wanted.push_back({c, c}); own.push_back(c); c.y += float(w.d.top); } auto d = w.d; d.textured = true; d.page = n * 4 + j; w.m.shape(d, v, 3, w.list, Motion::None); w.list += 3;
+    }
+    w.finish(); if (n >= 4) { std::vector<bool> has(w.list); for (auto& p : w.m.moved) if (p.at >= from) { has[p.at] = true; const float x = p.x - own[p.at - from].x; if (std::abs(x + step * 256 / 807) > 1.5f) printf("picture %u: a cut piece goes %.2f\n", n, x); CHECK(std::abs(x + step * 256 / 807) <= 1.5f); } for (u32 i = from; i < w.list; i++) CHECK(has[i]); }
+    w.show();
+  }
+}
+
 // Which picture is shown each time, for games that take one, two or three times of the screen for theirs.
 void pace() {
   auto run = [](u32 rate, u32 fields, u32 most) {
@@ -61,4 +157,4 @@ void pace() {
 }
 }  // namespace
 
-int main() { world(); pace(); printf(failed ? "pictures in between: %d checks failed\n" : "pictures in between: all checks passed\n", failed); return failed != 0; }
+int main() { world(); swapped(); left(false, false); left(true, false); left(false, true); cutoff(); jump(); pieces(); pace(); printf(failed ? "pictures in between: %d checks failed\n" : "pictures in between: all checks passed\n", failed); return failed != 0; }

@@ -110,7 +110,7 @@ u32 Machine::romCycles(u32 size) const {
 
 u32 Machine::run(const Block& b) {
   u64 before = retired, start = cycles; u32 next = b.run(*this);
-  if (speed != 100) [[unlikely]] { const u64 parts = (cycles - start) * 100 + spare; cycles = start + parts / speed; spare = u32(parts % speed); }
+  if (speed != 100 && !films && mdec.decoded == decoded) [[unlikely]] { const u64 parts = (cycles - start) * 100 + spare; cycles = start + parts / speed; spare = u32(parts % speed); }
   // Firmware code in the uncached segment waits for the ROM on every instruction.
   if (b.pc >= 0x1fc00000 && segment == 0xa0000000) cycles += (retired - before) * (romCycles(4) - CyclesPerInstruction);
   cycles += romWait; romWait = 0; return next;

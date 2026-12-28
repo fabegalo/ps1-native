@@ -3,7 +3,7 @@
 // Textures are smoothed there, or left in blocks with --textures original; F6 changes it.
 // --aspect 16:9, 21:9 or 32:9 shows more of 3D scenes to both sides; F5 changes between that and 4:3. Letters keep their shape in the middle, or get wider with --letters wide.
 // --upscale fsr or linear is how a picture smaller than the screen grows, --sharpness and --bloom go from 0 to 100, --dither original brings back the console's pattern of dots.
-// --fps 60 or 120 draws pictures between those of the game, which come a part of its picture later. --between <frame> measures them: each picture made from its two neighbours against the real one.
+// --fps 60 or 120 draws pictures between those of the game, which come a part of its picture later. --between <frame> measures them: each picture made from its two neighbours against the real one; --tears on tells in which of them shapes that meet came apart.
 // --hdr on uses the light of an HDR screen for bright things. --vrr on is for monitors that follow the pace of the picture (FreeSync, G-Sync); on others it tears.
 // --cd 2 to 16 reads data faster than the console's drive and --cpu 101 to 400 speeds up its processor. Both change what games see, so they are off.
 // --tv composite or rgb shows either picture as on a tube television with that cable; F7 changes between them and the plain picture.
@@ -29,6 +29,11 @@ void compare(Machine& m, Enhanced& e, const std::string& path, Tv tv) {
   double sum = 0; u32 far = 0; for (size_t i = 0; i < a.pixels.size(); i++) { int d = 0; for (int s = 0; s < 24; s += 8) d += std::abs(int(a.pixels[i] >> s & 255) - int(b.pixels[i] >> s & 255)); sum += d / 3.0; far += d > 96; }
   printf("frame %u: %ux%u mean difference %.2f, far pixels %.2f%%\n", m.frame, a.width, a.height, sum / double(a.pixels.size()), 100.0 * far / double(a.pixels.size()));
   std::string at = path + std::to_string(m.frame); writeImage(at + "-original.ppm", a); writeImage(at + "-enhanced.ppm", b); writeImage(at + "-large.ppm", big);
+}
+// What goes to the screen at this moment, which may be a picture in between.
+void screened(Machine& m, Enhanced& e, const std::string& path, const char* which, Tv tv) {
+  Frame f; const auto d = m.gpu.display(); if (!d.width || !d.height) return;
+  e.look(e.shownLast()); const bool ok = e.capture(f, d, u32(1080 * e.wide.shape() + 0.5f), 1080, false, tv); e.look(0); if (ok) writeImage(path + std::to_string(m.frame) + which, f);
 }
 // Pictures in between against real ones: every picture is made again from the one before and the one after it.
 struct Between {
@@ -72,7 +77,7 @@ int main(int argc, char** argv) {
   const std::string dots = o.get("dither", "smooth"), grow = o.get("upscale", "fsr"); if (dots != "smooth" && dots != "original") return fail("--dither is smooth or original"); if (grow != "fsr" && grow != "linear") return fail("--upscale is fsr or linear");
   if (card && enhanced) card->dither = dots == "original", card->upscale = grow == "fsr", card->sharp = std::clamp(std::stof(o.get("sharpness", "0")) / 100, 0.f, 1.f), card->bloom = std::clamp(std::stof(o.get("bloom", "0")) / 100, 0.f, 1.f);
   const std::string pace = o.get("fps", "original"); if (pace != "original" && pace != "60" && pace != "120") return fail("--fps is original, 60 or 120");
-  const std::string between = o.get("between"); Between check; if (card && enhanced) { if (!between.empty()) card->motion.apart = 2; if (pace != "original" || !between.empty()) card->smoothness(pace == "120" ? 2 : 1); }
+  const std::string between = o.get("between"); Between check; const bool tears = o.get("tears") == "on"; size_t told = 0; if (card && enhanced) { card->motion.check = tears; if (!between.empty()) card->motion.apart = 2; if (pace != "original" || !between.empty()) card->smoothness(pace == "120" ? 2 : 1); }
   // Only the graphics card can follow an adaptive monitor or fill an HDR screen, so it shows the original picture then too.
   const bool adaptive = o.get("vrr") == "on", hdr = o.get("hdr") == "on";
   if (!card && (adaptive || hdr) && !(card = Enhanced::create(m.gpu, window, 0, o.get("driver"), error))) { fprintf(stderr, "%s\n", error.c_str()); error.clear(); }
@@ -147,7 +152,9 @@ int main(int argc, char** argv) {
     work.push_back(double(SDL_GetPerformanceCounter() - begin - waited) * 1000 / double(hz));
     if (renderer) { int w, h; SDL_GetRenderOutputSize(renderer, &w, &h); float s = std::min(float(w) / 4, float(h) / 3); SDL_FRect r{(float(w) - s * 4) / 2, (float(h) - s * 3) / 2, s * 4, s * 3};
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255); SDL_RenderClear(renderer); if (texture) SDL_RenderTexture(renderer, texture, nullptr, &r); SDL_RenderPresent(renderer); }
-    if (!paced) continue;
+    const bool kept = card && every && m.frame >= from && m.frame % every == 0 && card->motion.rate; if (kept) screened(m, *card, o.get("images", "frame-"), "-first.ppm", tv);
+    if (tears && card) for (; told < card->motion.tears.size(); told++) if (const u32 n = card->motion.tears[told]) printf("frame %llu torn %u\n", (unsigned long long)m.frame, n);
+    if (!paced) { if (card && card->motion.rate > 1 && !original) { card->again(original, tv); if (kept) screened(m, *card, o.get("images", "frame-"), "-second.ppm", tv); } continue; }
     // Twice for each picture of the console: the second one half of its time after the first.
     if (card && card->motion.rate > 1 && !original) {
       const u64 half = u64(double(hz) / (m.gpu.pal ? 49.76 : 59.82) / 2), at = std::min(presented + half, next + half * 2 - hz / 2000), now_ = SDL_GetPerformanceCounter();
@@ -164,7 +171,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 2; i++) if (auto& p = m.serial.pads[i]; m.serial.connected[i]) fprintf(out, "controller %d: %s, motors started %u times\n", i + 1, p.plain ? "digital" : p.analog ? "DualShock, analog" : "DualShock, digital", p.shaken);
     if (card && enhanced && m.frame) fprintf(out, "per frame: primitives %.0f passes %.1f batches %.0f pixels sent %.0f\n", double(card->drawn) / m.frame, double(card->steps) / m.frame, double(card->batches) / m.frame, double(card->uploaded) / m.frame);
     if (card && card->wide.frames) fprintf(out, "wide pictures: %u, changes of shape: %u%s\n", card->wide.frames, card->wide.changes, card->wide.refused ? ", back to 4:3 because the sides stay empty" : "");
-    if (card && enhanced) { auto& x = card->exact; double all = double(std::max<u64>(1, x.whole + x.partial + x.none)); fprintf(out, "polygons with exact vertices: all %.1f%% (%.1f%% worked out), some %.1f%%, none %.1f%%\n", 100 * double(x.whole) / all, 100 * double(x.completed) / all, 100 * double(x.partial) / all, 100 * double(x.none) / all); } if (card && card->motion.pictures) { auto& x = card->motion; const double all = double(std::max<u64>(1, x.shapes)) / 100; fprintf(out, "pictures of the game %u, shown for 1 to 8 screens:", x.pictures); for (u32 i = 1; i < 9; i++) fprintf(out, " %u", x.every[i]); fprintf(out, "\nshapes found by model %.1f%%, by order %.1f%%, by texture %.1f%%, by neighbours %.1f%%; cuts %u, movements of the view %u, pictures in between %u\n", double(x.byModel) / all, double(x.byOrder) / all, double(x.byLook) / all, double(x.byPlace) / all, x.cuts, x.views, card->between()); }
+    if (card && enhanced) { auto& x = card->exact; double all = double(std::max<u64>(1, x.whole + x.partial + x.none)); fprintf(out, "polygons with exact vertices: all %.1f%% (%.1f%% worked out), some %.1f%%, none %.1f%%\n", 100 * double(x.whole) / all, 100 * double(x.completed) / all, 100 * double(x.partial) / all, 100 * double(x.none) / all); } if (card && card->motion.pictures) { auto& x = card->motion; const double all = double(std::max<u64>(1, x.shapes)) / 100; fprintf(out, "pictures of the game %u, shown for 1 to 8 screens:", x.pictures); for (u32 i = 1; i < 9; i++) fprintf(out, " %u", x.every[i]); fprintf(out, "\nshapes found by model %.1f%%, by order %.1f%%, by texture %.1f%%, by neighbours %.1f%%; cuts %u, movements of the view %u, pictures in between %u\n", double(x.byModel) / all, double(x.byOrder) / all, double(x.byLook) / all, double(x.byPlace) / all, x.cuts, x.views, card->between()); if (x.check) fprintf(out, "torn corners: %.2f a picture, most %u\n", double(x.torn) / double(std::max<size_t>(1, x.tears.size())), x.worst); }
     if (check.count) fprintf(out, "made pictures against %u real ones: difference %.2f, held picture %.2f, mix of both %.2f; worst at frame %u\n", check.count, check.made / check.count, check.held / check.count, check.mixed / check.count, check.at_);
     line("work", work); line("interval", interval); line("arrival", arrival); line("second picture after", halves); fprintf(out, "sound gaps %zu, at frames:", gapFrames.size()); for (auto& g : gapFrames) fprintf(out, " %u", g.first); fprintf(out, "\nsound reserve ms: average %.0f lowest %.0f\n", level / 176.4, lowest / 176.4); fclose(out);
   }

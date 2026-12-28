@@ -33,6 +33,7 @@ struct Screen {
     w.triangle(d, {v(x0, y0), v(x1, y0), v(x0, y1)}); w.triangle(d, {v(x1, y0), v(x0, y1), v(x1, y1)});
   }
   void scene() { w.fill(0, 0, 320, 240); box(-50, 0, 370, 240, true); }
+  float prove() { for (int i = 0; i < 8; i++) { CHECK(w.shape() == 4.f / 3); scene(); w.frame(area); } return w.shape(); }     // opens only after some pictures with full sides
   float show(int times = 1) { while (times--) w.frame(area); return w.shape(); }
 };
 constexpr float Tall = 4.f / 3, Broad = 16.f / 9;
@@ -44,33 +45,36 @@ static void pictures() {
   s.scene(); CHECK(s.show() == Tall && s.w.across() == 4096);                                                   // not in the middle of a picture
   CHECK(s.show(4) == Tall && s.w.across() == 3072);                                                             // the first picture of a scene was drawn without room
   { Screen t; t.w.aspect = Broad; t.scene(); t.show(); t.w.copy(0, 0, 0, 256, 320, 240); t.area.y = 256; CHECK(t.show() == Tall && t.w.across() == 3072); }   // the screen went to the next one
-  s.scene(); CHECK(s.show() == Broad); s.box(0, 180, 320, 240, false); CHECK(s.show() == Broad);                 // a dialogue over it
+  s.scene(); CHECK(s.show() == Tall && s.w.shown && s.w.middle() == 0.75f); s.scene(); s.show(6); CHECK(s.w.middle() == 0.75f && s.show() == Broad && s.w.middle() == 1); s.box(0, 180, 320, 240, false); CHECK(s.show() == Broad);                 // a dialogue over it
   s.box(0, 0, 320, 240, false, false, true); CHECK(s.show() == Broad);                                          // a fade
   s.area.off = true; CHECK(s.show() == Broad); s.area.off = false;
   s.w.copy(0, 0, 0, 256, 320, 240); s.area.y = 256; CHECK(s.show() == Broad);                                    // a frozen picture copied to the other buffer
   s.w.flat(0, 256, 320, 240); CHECK(s.show() == Tall && s.w.across() == 4096); s.area.y = 0;                     // a loading picture
-  s.scene(); s.show(5); s.scene(); CHECK(s.show() == Broad); s.area.deep = true; CHECK(s.show() == Tall); s.area.deep = false;   // a film
+  s.scene(); s.show(5); CHECK(s.prove() == Broad); s.area.deep = true; CHECK(s.show() == Tall); s.area.deep = false;   // a film
   { Screen t; t.w.aspect = Broad; for (int i = 0; i < 9; i++) { t.w.fill(0, 0, 320, 240); t.box(120, 80, 200, 160, true); CHECK(t.show() == Tall); } }   // a small object over flat art
   { Screen t; t.w.aspect = Broad; for (int i = 0; i < 9; i++) { t.box(0, 0, 320, 240, false); t.box(50, 0, 270, 240, true); CHECK(t.show() == Tall && t.w.across() == 4096); }
     for (int i = 0; i < 30; i++) { t.scene(); CHECK(t.show() == Tall && t.w.across() == 4096); } for (int i = 0; i < 30; i++) t.scene(), t.show(); CHECK(t.show() == Broad); }   // a large one before a painted view, one that covers it, and a real scene
-  { Screen t; t.w.aspect = Broad; for (int i = 0; i < 9; i++) { t.box(0, 0, 320, 100, false); t.box(0, 100, 320, 240, true); t.show(); } CHECK(t.show() == Broad); }   // a scene under a painted sky
+  { Screen t; t.w.aspect = Broad; for (int i = 0; i < 9; i++) { t.box(0, 0, 320, 100, false); t.box(0, 100, 320, 240, true); t.show(); } CHECK(t.w.shown); for (int i = 0; i < 9; i++) { t.box(0, 0, 320, 100, false); t.box(0, 100, 320, 240, true); t.show(); } CHECK(t.show() == Broad); }   // a scene under a painted sky
   { Screen t; t.w.aspect = 64.f / 27; t.scene(); t.show(5); CHECK(t.w.across() == 2304); }
 }
 
 // A game that leaves the new sides empty goes back to 4:3, unless the person insists.
 static void holes() {
   Screen s; s.w.aspect = Broad; auto narrow = [&] { s.w.fill(0, 0, 320, 240); s.box(40, 0, 280, 240, true); };
-  narrow(); s.show(5); narrow(); CHECK(s.show() == Broad);
-  for (int i = 0; i < 8; i++) s.show(); CHECK(s.w.refused && s.show() == Broad);                                 // made with room, so it is shown with it to the end
+  narrow(); s.show(5); narrow(); CHECK(s.show() == Tall && s.w.shown);                                           // nobody sees the attempt
+  for (int i = 0; i < 8; i++) s.show(); CHECK(s.w.refused && s.show() == Tall && s.w.middle() == 0.75f);         // made with room, so it is its middle that is shown to the end
   for (int i = 0; i < 10; i++) { narrow(); s.show(); }
   CHECK(s.w.refused && s.w.across() == 4096 && s.show() == Tall); s.scene(); CHECK(s.show(5) == Tall);
   // Another scene gets another chance, until too many of them were like that.
   for (int n = 0; n < 5; n++) {
-    s.box(0, 0, 320, 240, false); CHECK(s.show(6) == Tall && s.w.refused == (n >= 1)); narrow(); s.show(5); narrow(); CHECK(s.show() == (n < 1 ? Broad : Tall)); for (int i = 0; i < 20; i++) narrow(), s.show();
+    s.box(0, 0, 320, 240, false); CHECK(s.show(6) == Tall && s.w.refused == (n >= 1)); narrow(); s.show(5); narrow(); CHECK(s.show() == Tall && s.w.shown == (n < 1)); for (int i = 0; i < 20; i++) narrow(), s.show();
     CHECK(s.w.refused && s.show() == Tall);
   }
   s.w.toggle(Broad); for (int i = 0; i < 20; i++) { narrow(); s.show(); } CHECK(s.show() == Broad && !s.w.refused);
-  s.w.toggle(Broad); narrow(); CHECK(s.show() == Tall && s.w.across() == 4096); s.w.toggle(Broad); s.scene(); s.show(5); s.scene(); CHECK(s.show() == Broad);
+  s.w.toggle(Broad); narrow(); CHECK(s.show() == Tall && s.w.across() == 4096); s.w.toggle(Broad); s.scene(); s.show(5); CHECK(s.prove() == Broad);
+  // A game known for its full sides opens the next scene at once, but not one with empty sides.
+  for (int i = 0; i < 240; i++) s.scene(), s.show(); s.box(0, 0, 320, 240, false); CHECK(s.show(6) == Tall); s.scene(); s.show(5); s.scene(); CHECK(s.show() == Broad);
+  s.box(0, 0, 320, 240, false); CHECK(s.show(6) == Tall); narrow(); s.show(5); narrow(); CHECK(s.show() == Tall && s.w.shown);
 }
 
 // Which flat art over a scene keeps its proportions.
@@ -93,4 +97,11 @@ static void letters() {
   { Over o; o.area.y = 256; CHECK(!o.h.complete(o.area)); o.scene(); CHECK(!o.h.complete(o.area)); o.area.y = 0; o.scene(); CHECK(o.h.complete(o.area)); CHECK(o.h.complete(o.area)); }
 }
 
-int main() { geometry(); pictures(); holes(); letters(); printf(failed ? "%d checks failed\n" : "widescreen: all checks passed\n", failed); return failed ? 1 : 0; }
+// Right after the unit changed, a game may still draw what was calculated before.
+static void turns() {
+  Screen s; s.w.aspect = Broad; CHECK(!s.w.turning()); s.scene(); int since = -1; bool ended = false;
+  for (int i = 0; i < 40; i++) { s.show(); if (s.w.turning() && since < 0) since = i; if (since >= 0 && i >= since + 8) ended |= !s.w.turning(); s.scene(); }
+  CHECK(since >= 0); CHECK(ended && !s.w.turning());
+}
+
+int main() { geometry(); pictures(); holes(); turns(); letters(); printf(failed ? "%d checks failed\n" : "widescreen: all checks passed\n", failed); return failed ? 1 : 0; }

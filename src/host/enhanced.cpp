@@ -146,13 +146,15 @@ bool Enhanced::targets(u32 count) {
   for (auto format : {SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_D32_FLOAT}) if (count > 1 && !SDL_GPUTextureSupportsSampleCount(device, format, rate)) return false;
   const SDL_GPUVertexBufferDescription buffer{0, sizeof(Point), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
   const SDL_GPUVertexAttribute inputs[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, x)}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, r)},
-    {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Point, u)}, {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT4, offsetof(Point, how)}};
+    {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Point, u)}, {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT4, offsetof(Point, how)},
+    {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, side)}, {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, side) + sizeof(Side)}, {6, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Point, side) + 2 * sizeof(Side)},
+    {7, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT4, offsetof(Point, beside)}, {8, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT2, offsetof(Point, beside) + 4 * sizeof(u32)}};
   for (u32 n = 0; n < Pipelines; n++) {
     SDL_GPUColorTargetDescription target{SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, {}}; auto& b = target.blend_state; b.enable_blend = true;
     b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE; b.dst_color_blendfactor = n & Subtract ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_SRC_ALPHA; b.color_blend_op = n & Subtract ? SDL_GPU_BLENDOP_REVERSE_SUBTRACT : SDL_GPU_BLENDOP_ADD;
     b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE; b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO; b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     b.enable_color_write_mask = n == MaskOnly; b.color_write_mask = 0;
-    SDL_GPUGraphicsPipelineCreateInfo i{}; i.vertex_shader = drawPoint; i.fragment_shader = drawPixel; i.vertex_input_state = {&buffer, 1, inputs, 4}; i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    SDL_GPUGraphicsPipelineCreateInfo i{}; i.vertex_shader = drawPoint; i.fragment_shader = drawPixel; i.vertex_input_state = {&buffer, 1, inputs, 9}; i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     i.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL; i.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE; i.rasterizer_state.enable_depth_clip = true;
     i.depth_stencil_state.enable_depth_test = i.depth_stencil_state.enable_depth_write = true; i.depth_stencil_state.compare_op = n < MaskOnly && n & Checked ? SDL_GPU_COMPAREOP_LESS_OR_EQUAL : SDL_GPU_COMPAREOP_ALWAYS;
     i.target_info.color_target_descriptions = &target; i.target_info.num_color_targets = 1; i.target_info.has_depth_stencil_target = true; i.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
@@ -254,8 +256,17 @@ void Enhanced::emit(const Draw& d, const Vertex* corners, u32 many, Point* p, u3
   put(check | Subtract, OnlySemi); follow();
 }
 
-void Enhanced::triangle(const Draw& d, const Vertex (&v)[3]) {
-  wide.triangle(d, v); held = false; if (d.placed && wide.aspect) { if (hud.other(d)) gather(true); held = hud.scene(d, v, d.room); } letter = false;
+void Enhanced::triangle(const Draw& drawn_, const Vertex (&given)[3]) {
+  Draw d = drawn_; Vertex v[3] = {given[0], given[1], given[2]};
+  if (d.placed && wide.aspect) {
+    if (hud.other(d)) gather(true);
+    // The unit may have changed between wide and 4:3 while the game was calculating this picture. All of it gets the shape of its first part.
+    if (const auto kind = d.room ? Form::Made : Form::Plain; d.sure && wide.turning()) {
+      if (form == Form::None) form = kind;
+      if (form != kind && hud.any()) { const float part = 4 / (3 * wide.aspect), by = d.room ? 1 / part : part, middle = hud.middle(); for (auto& p : v) p.x = middle + (p.x - middle) * by; d.room = !d.room; }
+    }
+  }
+  wide.triangle(d, v); held = d.placed && wide.aspect && hud.scene(d, v, d.room); letter = false;
   float area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y); if (area == 0) return;
   Point p[3]; u32 limits = Everywhere; float su = 0, sv = 0; bool soft = false, fine = false;
   if (d.textured) {
@@ -349,7 +360,7 @@ void Enhanced::copy(u32 sx, u32 sy, u32 dx, u32 dy, u32 w, u32 h, u32 bits) {
 
 // Moves letters over a wide scene towards the middle once their picture is complete.
 void Enhanced::gather(bool over) {
-  const float part = wide.aspect ? 4 / (3 * wide.aspect) : 1;
+  const float part = wide.aspect ? 4 / (3 * wide.aspect) : 1; if (over) form = Form::None;
   hud.finish(over, [&](const Hud::Piece& p, float middle) {
     for (u32 i = 0; i < p.count; i++) { float& x = list[p.first + i].x; x = middle + (x - middle) * part; }
     if (p.narrow) { auto& c = batch[p.batch].clip; const s32 l = s32(std::floor(middle + (float(c.x) - middle) * part)), r = s32(std::ceil(middle + (float(c.x + c.w) - middle) * part)); c.x = l; c.w = r - l; }
@@ -372,13 +383,68 @@ void Enhanced::grow(Point* p) {
     p[i].x = was[i].x + x; p[i].y = was[i].y + y; if (!(w > high * 0.05f)) continue;
     auto at = [&](float Point::*m) { return (was[0].*m * part[0] + was[1].*m * part[1] + was[2].*m * part[2]) / w; };
     p[i].w = 1 / w; p[i].r = at(&Point::r); p[i].g = at(&Point::g); p[i].b = at(&Point::b); p[i].u = at(&Point::u); p[i].v = at(&Point::v);
+    for (int s = 0; s < 3; s++) for (float Side::*m : {&Side::away, &Side::u, &Side::v}) p[i].side[s].*m = (was[0].side[s].*m * part[0] + was[1].side[s].*m * part[1] + was[2].side[s].*m * part[2]) / w;
   }
 }
 
+// Finds the triangles that go on beside another one with another picture on it, so that the texels blend from one to the other.
+// Only the same surface counts: both with the same colours at the two corners they share.
+void Enhanced::meet() {
+  if (!blend || batch.empty()) return;
+  constexpr u32 None = ~0u, Same = Raw | Semi; const u32 count = u32(list.size()) / 3; chain.resize(size_t(count) * 3); heads.assign(std::bit_ceil(std::max(count * 4, 64u)), None);
+  auto usable = [&](u32 t) { const Point& p = list[t * 3]; return p.how[0] & Textured && p.how[1] & Smooth && !(p.how[0] & Restore); };
+  auto cross = [&](const Point& a, const Point& b, const Point& c) { return (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y); };
+  auto slot = [&](const Point& a, const Point& b) { auto one = [](const Point& p) { return std::bit_cast<u32>(p.x + 0.f) * 0x9e3779b1u ^ std::rotl(std::bit_cast<u32>(p.y + 0.f) * 0x85ebca77u, 13); }; const u32 h = (one(a) + one(b)) * 0xc2b2ae3du; return (h ^ h >> 15) & u32(heads.size() - 1); };
+  auto same = [](const Point& a, const Point& b) { return a.x == b.x && a.y == b.y && a.w == b.w; };
+  auto alike = [](const Point& a, const Point& b) { return std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b) < 24; };
+  for (size_t n = 0; n < step.size(); n++) {      // textures may change from one step to the next
+    const u32 from = step[n].batches, to = n + 1 < step.size() ? step[n + 1].batches : u32(batch.size()); if (from == to) continue;
+    const u32 begin = batch[from].first / 3, end = (batch[to - 1].first + batch[to - 1].count) / 3; if (n) std::fill(heads.begin(), heads.end(), None);
+    for (u32 t = begin; t < end; t++) if (usable(t)) for (u32 e = 0; e < 3; e++) { const u32 k = t * 3 + e; u32& head = heads[slot(list[k], list[t * 3 + (e + 1) % 3])]; chain[k] = head; head = k; }
+    for (u32 t = begin; t < end; t++) if (usable(t)) for (u32 e = 0; e < 3; e++) {
+      const Point &a = list[t * 3 + e], &b = list[t * 3 + (e + 1) % 3], &c = list[t * 3 + (e + 2) % 3]; const float turn = cross(a, b, c); if (turn == 0) continue;
+      u32 best = None, gap = None, swapped = 0;
+      for (u32 k = heads[slot(a, b)]; k != None; k = chain[k]) {
+        const u32 o = k / 3; if (o == t) continue; const Point &p = list[k], &q = list[o * 3 + (k % 3 + 1) % 3], &r = list[o * 3 + (k % 3 + 2) % 3];
+        const bool straight = same(a, p) && same(b, q), back = same(a, q) && same(b, p); if (!straight && !back) continue;
+        if (cross(a, b, r) * turn >= 0 || (p.how[0] ^ a.how[0]) & Same || (p.how[1] ^ a.how[1]) & 0xfffff || !alike(a, back ? q : p) || !alike(b, back ? p : q)) continue;
+        if (const u32 d = o > t ? o - t : t - o; d < gap) gap = d, best = k, swapped = back;
+      }
+      if (best == None) continue;
+      const Point &p = list[best], &q = list[best / 3 * 3 + (best % 3 + 1) % 3], &na = swapped ? q : p, &nb = swapped ? p : q;
+      if (na.how[0] == a.how[0] && na.how[2] == a.how[2] && na.u == a.u && na.v == a.v && nb.u == b.u && nb.v == b.v) continue;   // the same picture goes on
+      const float eu = b.u - a.u, ev = b.v - a.v, ex = b.x - a.x, ey = b.y - a.y, length = std::hypot(eu, ev); if (length < 0.5f) continue;
+      // Flat art ends between two texels, 3D shapes in the middle of one.
+      const float high = std::abs(eu * (c.v - a.v) - ev * (c.u - a.u)) / length * (a.how[1] & Grown || a.w != 1 ? 1.f : 2.f), at = std::clamp(((c.x - a.x) * ex + (c.y - a.y) * ey) / (ex * ex + ey * ey), -1.f, 2.f); if (high < 0.5f) continue;
+      Point* m = &list[t * 3]; m[e].side[e] = {0, na.u, na.v}; m[(e + 1) % 3].side[e] = {0, nb.u, nb.v}; m[(e + 2) % 3].side[e] = {high, na.u + (nb.u - na.u) * at, na.v + (nb.v - na.v) * at};
+      for (u32 i = 0; i < 3; i++) m[i].beside[e * 2] = na.how[0], m[i].beside[e * 2 + 1] = na.how[2];
+    }
+  }
+}
+
+// Finds the way of the new shapes, and puts what has just left the screen under them in the pictures in between.
+void Enhanced::scenery() {
+  motion.keep([&](u32 first) { past.insert(past.end(), list.begin() + first, list.begin() + first + 3); return pastFirst + u32(past.size()) - 3; }); motion.resolve();
+  for (size_t i = 0, e = 0; i < motion.gone.size(); i = e) {
+    auto& g = motion.gone[i]; const Batch all{0, {g.left, g.top, g.right + 1 - g.left, g.bottom + 1 - g.top}, u32(list.size()), 0, true}; for (; e < motion.gone.size() && motion.gone[e].before == g.before; e++) {
+      auto& s = motion.gone[e]; for (u32 k = 0; k < 3; k++) {
+        Point p = past[s.points - pastFirst + k]; const float r = p.r, green = p.g, b = p.b; p.x = s.x1[k]; p.y = s.y1[k]; p.w = s.w1[k]; p.r = std::min(r * s.fade, 255.f); p.g = std::min(green * s.fade, 255.f); p.b = std::min(b * s.fade, 255.f);
+        motion.moved.push_back({u32(list.size()), s.x[k], s.y[k], s.w[k], r - p.r, green - p.g, b - p.b, s.steps, p.x, p.y}); list.push_back(p);
+      }
+    }
+    u32 at = 0; while (at < batch.size() && !(batch[at].first <= g.before && g.before < batch[at].first + batch[at].count)) at++; if (at == batch.size()) continue;
+    Batch now = all, rest = batch[at]; now.count = u32(list.size()) - now.first; const u32 before = g.before - rest.first; rest.first += before; rest.count -= before; const u32 more = before ? 2 : 1;
+    if (before) { batch[at].count = before; batch.insert(batch.begin() + at + 1, {now, rest}); } else batch.insert(batch.begin() + at, now);
+    for (auto& s : step) if (s.batches > at) s.batches += more;
+  }
+  const u32 oldest = motion.oldest(); if (oldest == Motion::None) { pastFirst += u32(past.size()); past.clear(); } else if (const u32 old = oldest - pastFirst; old > past.size() / 2) { past.erase(past.begin(), past.begin() + old); pastFirst = oldest; }
+}
+
 bool Enhanced::run(SDL_GPUCommandBuffer* commands) {
-  gather(hud.complete(gpu.display()));
+  meet(); gather(hud.complete(gpu.display()));
   // The same list once more for each picture in between, with the shapes on their way. A place in perspective moves evenly in space, not on the screen.
-  const u32 own = u32(list.size()); if (motion.rate) motion.resolve(); else motion.moved.clear();
+  if (motion.rate) scenery(); else motion.moved.clear();
+  const u32 own = u32(list.size());
   if (own) for (u32 n = 0; n < worlds.size(); n++) {
     const size_t base = list.size(); list.resize(base + own); std::copy_n(list.begin(), own, list.begin() + std::ptrdiff_t(base)); const float part = wide.aspect ? 4 / (3 * wide.aspect) : 1;
     for (auto& m : motion.moved) {
@@ -423,7 +489,7 @@ bool Enhanced::run(SDL_GPUCommandBuffer* commands) {
     SDL_GPUBufferBinding b{points, 0}; if (points) SDL_BindGPUVertexBuffers(pass, 0, &b, 1);
     u32 bound = ~0u;
     for (u32 i = from.batches; i < to.batches; i++) {
-      auto& d = batch[i]; batches += !of;
+      auto& d = batch[i]; if (d.made && !of) continue; batches += !of;
       if (bound != d.pipeline) { bool first = bound == ~0u; SDL_BindGPUGraphicsPipeline(pass, pipelines[bound = d.pipeline]); if (first) { SDL_GPUTextureSamplerBinding s[] = {{memory, nearest}, {before, nearest}}; SDL_BindGPUFragmentSamplers(pass, 0, s, 2); } }
       const int k = (int)scale; SDL_Rect clip{d.clip.x * k, d.clip.y * k, d.clip.w * k, d.clip.h * k}; SDL_SetGPUScissor(pass, &clip); SDL_DrawGPUPrimitives(pass, d.count, 1, d.first + of * own, 0);
     }
@@ -451,7 +517,8 @@ void Enhanced::prepare(const Gpu::Display& d, bool original) {
   if (number > LastNumber) { newStep(); number = FirstNumber; sample(0, 0, 1024, 512); Tiles was; SDL_memcpy(was, dirty, sizeof was); whole(Restore, 0, 0, 1024, 512, 0, 0, 0, 0, MaskOnly); SDL_memcpy(dirty, was, sizeof was); }
 }
 
-void Enhanced::screen(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* to, bool toScreen, const Gpu::Display& d, u32 w, u32 h, bool original, Tv tv, bool asLight) {
+void Enhanced::screen(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* to, bool toScreen, const Gpu::Display& all_, u32 w, u32 h, bool original, Tv tv, bool asLight) {
+  Gpu::Display d = all_; if (const float part = wide.middle(); part < 1) { d.width = u32(std::lround(float(all_.width) * part)); d.x += (all_.width - d.width) / 2; }
   const bool visible = d.width && d.height && !d.off; const float shape = wide.shape(), vw = std::min(float(w), float(h) * shape), vh = vw / shape; SDL_GPUViewport view{(float(w) - vw) / 2, (float(h) - vh) / 2, vw, vh, 0, 1}; if (!toScreen) view = {0, 0, float(w), float(h), 0, 1};
   auto draw = [&](SDL_GPUTexture* target, SDL_GPUGraphicsPipeline* pipeline, const SDL_GPUViewport& v, SDL_GPUTexture* first, SDL_GPUTexture* second, SDL_GPUSampler* sampler, const void* data, u32 size) {
     SDL_GPUColorTargetInfo color{}; color.texture = target; color.clear_color = {0, 0, 0, 1}; color.load_op = SDL_GPU_LOADOP_CLEAR; color.store_op = SDL_GPU_STOREOP_STORE;

@@ -274,7 +274,7 @@ void Gpu::drawTriangle(u32 op, Vertex a, Vertex b, Vertex c, const Precise::Poin
     if (x1 - x0 < 1024 && y1 - y0 < 512) {
       s32 mx = wrap11(x0 + offsetX) - x0, my = wrap11(y0 + offsetY) - y0; Follower::Vertex v[3]; const Vertex* from[] = {&a, &b, &c};
       for (int i = 0; i < 3; i++) { auto& p = *from[i]; auto& k = op & 16 ? p : a; v[i] = {float(p.x + mx), float(p.y + my), 1, float(k.r), float(k.g), float(k.b), float(p.u), float(p.v)}; if (exact && exact[i]) { v[i].x = exact[i]->x + float(mx); v[i].y = exact[i]->y + float(my); v[i].id = exact[i]->id; v[i].order = exact[i]->order; if (depth) v[i].w = depth[i]; } }
-      auto d = drawing(op & 4, op & 1, op & 2, !(op & 16), op & 4 ? !(op & 1) : op & 16); d.placed = exact != nullptr; d.all = all; for (int i = 0; exact && i < 3; i++) d.room |= exact[i] && exact[i]->seen & Precise::Room; if (op & 4) d.hidden = hiddenTexels({a.x, b.x, c.x}, {a.y, b.y, c.y}, {a.u, b.u, c.u}, {a.v, b.v, c.v}); follower->triangle(d, v);
+      auto d = drawing(op & 4, op & 1, op & 2, !(op & 16), op & 4 ? !(op & 1) : op & 16); d.placed = exact != nullptr; d.all = all; for (int i = 0; exact && i < 3; i++) d.room |= exact[i] && exact[i]->seen & Precise::Room; d.sure = all; for (int i = 0; exact && i < 3; i++) d.sure &= exact[i] && exact[i]->seen && !(exact[i]->seen & Precise::Room) == !d.room; if (op & 4) d.hidden = hiddenTexels({a.x, b.x, c.x}, {a.y, b.y, c.y}, {a.u, b.u, c.u}, {a.v, b.v, c.v}); follower->triangle(d, v);
     }
   }
   (this->*table[(op & 4 ? 8 : 0) | (op & 1 ? 4 : 0) | (op & 2) | (op >> 4 & 1)])(a, b, c);

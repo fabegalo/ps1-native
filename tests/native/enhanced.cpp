@@ -115,6 +115,29 @@ u32 gaps(Gpu& gpu, Enhanced& e) {
   }
   if (dark || far_) printf("gaps: %u dark pixels inside, %u light ones far outside\n", dark, far_); return dark + far_;
 }
+// Two surfaces that share a side, each with its own small picture: a dark and a light one. With the same colours at the corners they
+// are one surface and the texels blend across the side, with others they are two and the side stays. Both keep their colours farther in.
+u32 seams(Gpu& gpu, Enhanced& e) {
+  const bool was = e.blend; e.blend = true;
+  gpu.gp0(0xe6000000); gpu.gp0(0x02000000); gpu.gp0(0); gpu.gp0(320 | 240 << 16); gpu.gp0(0xa0000000); gpu.gp0(640); gpu.gp0(16 | 8 << 16); for (u32 i = 0; i < 8 * 8; i++) gpu.gp0(i & 4 ? 0x63186318 : 0x21082108);
+  Follower::Draw d{}; d.right = 319; d.bottom = 239; d.placed = d.all = d.textured = true; d.page = 10 | 2 << 7; float light = 128; auto v = [&](float x, float y, float s, float t) { return Follower::Vertex{x, y, 1, light, light, light, s, t}; };
+  auto box = [&](float x0, float y0, float x1, float y1, float u) { e.triangle(d, {v(x0, y0, u, 0), v(x1, y0, u + 7, 0), v(x0, y1, u, 7)}); e.triangle(d, {v(x1, y0, u + 7, 0), v(x0, y1, u, 7), v(x1, y1, u + 7, 7)}); };
+  box(50.2f, 50, 90.3f, 90, 0); box(90.3f, 50, 130, 90, 8); box(50.2f, 150, 90.3f, 190, 0); light = 160; box(90.3f, 150, 130, 190, 8);
+  Frame f; const u32 k = 6; const bool ok = e.capture(f, {0, 0, 320, 240, false, false}, 320 * k, 240 * k, false); e.blend = was; if (!ok) return 1;
+  u32 bad = 0; auto at = [&](u32 x, u32 y) { return s32(f.pixels[y * 320 * k + x] >> 8 & 255); };
+  auto step = [&](u32 y) { s32 most = 0; for (u32 x = 60 * k; x < 120 * k; x++) most = std::max(most, std::abs(at(x + 1, y) - at(x, y))); return most; };
+  for (u32 y : {60u, 71u, 84u}) if (step(y * k) > 12 || at(70 * k, y * k) > 70 || at(110 * k, y * k) < 190) bad++, printf("seams: one surface, step %d, colours %d and %d\n", step(y * k), at(70 * k, y * k), at(110 * k, y * k));
+  if (step(170 * k) < 60) bad++, printf("seams: two surfaces became one, step %d\n", step(170 * k));
+  return bad;
+}
+// The light around a small bright thing fades to nothing, without a box around it.
+u32 glow(Gpu& gpu, Enhanced& e) {
+  gpu.gp0(0xe6000000); gpu.gp0(0x02000000); gpu.gp0(0); gpu.gp0(320 | 240 << 16); gpu.gp0(0xe3000000); gpu.gp0(0xe4000000 | 1023 | 511 << 10); gpu.gp0(0xe5000000); gpu.gp0(0x60ffffff); gpu.gp0(150 | 116 << 16); gpu.gp0(20 | 8 << 16);
+  const float sharp = e.sharp, bloom = e.bloom; e.sharp = 0; e.bloom = 1; Frame f; const u32 k = 4; const bool ok = e.capture(f, {0, 0, 320, 240, false, false}, 320 * k, 240 * k, false); e.sharp = sharp; e.bloom = bloom; if (!ok) return 1;
+  auto at = [&](u32 x, u32 y) { return s32(f.pixels[y * 320 * k + x] >> 8 & 255); }; s32 drop = 0, last = 0, near_ = at(172 * k, 120 * k);
+  for (u32 x = 180 * k; x < 300 * k; x++) { const s32 now = at(x, 120 * k); if (now < 24) drop = std::max(drop, at(x - 1, 120 * k) - now); last = now; }
+  if (drop > 2 || last || near_ < 30) { printf("glow: ends with a step of %d, %d far away, %d beside\n", drop, last, near_); return 1; } return 0;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -167,5 +190,5 @@ int main(int argc, char** argv) {
     if (inexact) printf("  shown original: %u pixels differ, first %u,%u is %06x from %04x\n", inexact, at % 1024, at / 1024, o.pixels[at] & 0xffffff, gpu.vram[at]);
   }
   printf("%s, %s textures: %u of %u rounds differ\n", e->describe().c_str(), blend ? "smooth" : "original", bad, rounds);
-  u32 wrong = television(gpu, *e); printf("television: %u differences\n", wrong); bad += wrong; wrong = films(gpu, *e); printf("films: %u differences\n", wrong); bad += wrong; wrong = finishing(gpu, *e); printf("finishing: %u differences\n", wrong); bad += wrong; wrong = between(gpu, *e); printf("between: %u differences\n", wrong); bad += wrong; wrong = gaps(gpu, *e); printf("gaps: %u differences\n", wrong); bad += wrong; e.reset(); SDL_Quit(); return bad ? 1 : 0;
+  u32 wrong = television(gpu, *e); printf("television: %u differences\n", wrong); bad += wrong; wrong = films(gpu, *e); printf("films: %u differences\n", wrong); bad += wrong; wrong = finishing(gpu, *e); printf("finishing: %u differences\n", wrong); bad += wrong; wrong = between(gpu, *e); printf("between: %u differences\n", wrong); bad += wrong; wrong = gaps(gpu, *e); printf("gaps: %u differences\n", wrong); bad += wrong; wrong = seams(gpu, *e) + glow(gpu, *e); printf("seams and glow: %u differences\n", wrong); bad += wrong; e.reset(); SDL_Quit(); return bad ? 1 : 0;
 }

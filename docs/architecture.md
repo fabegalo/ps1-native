@@ -53,7 +53,7 @@ The geometry unit rounds positions to whole pixels and drops the depth. `Precise
 
 For widescreen (`src/host/wide.h`), the geometry unit moves every projected vertex towards the middle of the screen: to 3/4 of its distance for 16:9, 9/16 for 21:9 and 3/8 for 32:9. The picture then holds more of the scene, and showing it wider gives the shapes their proportions back. Games leave out what is off the screen by the same positions, so most draw the new parts themselves. Positions and overflow flags that the game reads change with it. Nothing else does.
 
-Points 8 pixels apart in video memory remember what was last drawn over them: one colour, flat art, or a scene placed by the geometry unit, with or without room. Room is made while at least 40 % of the shown picture is a scene, until less than 10 % is. A picture is shown wide if it was drawn with room, so menus, films and pictures being changed keep their shape. Whether there was room is noted when a corner is calculated, since many games draw it one picture later. If the new sides stay empty beside a scene in 8 pictures, the scene goes back to 4:3; the next one gets another chance, and after a second failure the game stays there. A 3D thing before a painted view, which shows as flat art over 60 % of the sides, stays 4:3 too.
+Points 8 pixels apart in video memory remember what was last drawn over them: one colour, flat art, or a scene placed by the geometry unit, with or without room. Room is made while at least 40 % of the shown picture is a scene, until less than 10 % is. A picture is shown wide if it was drawn with room, so menus, films and pictures being changed keep their shape. Whether there was room is noted when a corner is calculated, since many games draw it one picture later. If the new sides stay empty beside a scene in 8 pictures, the scene goes back to 4:3; the next one gets another chance, and after a second failure the game stays there. A 3D thing before a painted view, which shows as flat art over 60 % of the sides, stays 4:3 too. Until then nobody sees the attempt: the middle of a picture made with room is the 4:3 picture, and only that part is shown until eight pictures had full sides. A game that kept them full for 240 frames opens its next scenes at once.
 
 Letters, maps and other flat art over such a scene are found by `src/host/hud.h`: they come after the last scene shape and use one texel per pixel, or stay in place while the view moves. They are held until the picture is complete, then drawn narrower and moved to the nearest side. Pieces as wide as the screen stay.
 
@@ -61,13 +61,19 @@ Large scenery comes in pieces, each with its own position, so a corner that two 
 
 Other gaps are in the models themselves: parts that nearly touch, or a corner in the middle of a neighbour's side. The console hides what is smaller than its pixels. Solid shapes placed by the geometry unit therefore reach 0.3 of a console pixel farther out, with colour and texture going on, also in the pictures in between. Flat art and translucent shapes do not. The console also never draws the right and bottom edges, so some textures end in a row of texels that nobody was meant to see. Where the original picture skips the outermost texels of a triangle, Enhanced leaves them out too.
 
+Scenery is a mosaic of small textures, and a blend that stops at the end of each one leaves a line there. `Enhanced::meet` finds triangles that share a side with another texture and nearly the same colours at both corners. Each then gets the texture and coordinates of its neighbour along that side, and `picture.frag` blends the two over the last texel. Sides with different light, such as the edge of a box, stay sharp.
+
 `--fps 60` and `--fps 120` draw pictures between those of the game (`src/host/motion.h`). A picture ends when the console shows another part of its memory, or when a finished one is copied there. Each shape is then looked for in the picture before:
 
 1. by the points of its model, which the geometry unit was given and which stay the same while a thing or the camera moves;
 2. by the order in which the unit got its points, for models that bend;
 3. by texture, near to where the things around it came from.
 
-Points found in both pictures also give the movement of the camera. It tells apart things that look the same, and where shapes that are new to the picture would have been. Shapes that meet in a corner stay together. If few shapes are found, or the view jumps, it was a cut and nothing goes in between.
+Points found in both pictures also give the movement of the camera. It tells apart things that look the same, and where shapes that are new to the picture would have been. The camera is what covers most of the screen, not what has most points, because it may follow a car. If few shapes are found, or the view jumps, it was a cut and nothing goes in between.
+
+`Motion::mend` then has the last word. Shapes that touch are one body, and a place where they meet has one way for all of them. A body that would still come apart or be crushed was matched with something else, as when a game changes to another model. It moves in one piece to where its corners lie best on corners of the picture before, and stays where it is if enough of them never moved. `Motion::follow` ties pieces to what they touch when the game cut them itself, because those have no depth and whole places only. `--tears on` counts what still comes apart.
+
+A game does not draw what has left the screen, but halfway there it was still visible. `Enhanced::scenery` keeps the shapes near the sides of a picture. Those that are missing in the next one are drawn in the pictures in between, moved as the camera did and among the shapes that were drawn around them. So are those that the game still gives beside the screen, with their own way.
 
 The whole video memory exists once more on the graphics card for each picture in between. They get the same drawing commands with the corners on their way, so textures, masks and effects that read the picture work there too. A game with 30 pictures a second needs one more memory for 60 and three for 120. They may take 2 GB together. The console never sees any of it.
 
@@ -79,7 +85,7 @@ Effects that read the picture back as a texture use the original resolution. The
 
 ## Speed and sound options
 
-`--cpu` scales only the cycles that instructions take. Devices and timers keep the console's time. `--cd` shortens the wait for the next sector, seeks and starts. A sector comes early only for data that the game reads with retries (ReadN), once the one before was acknowledged and taken and the processor is not busy with an interrupt. Music, voices, films and other real-time sectors keep their pace.
+`--cpu` scales only the cycles that instructions take. Devices and timers keep the console's time. While the video decoder works, the processor keeps its own speed too, because film players rely on how long each block takes. `--cd` shortens the wait for the next sector, seeks and starts. A sector comes early only for data that the game reads with retries (ReadN), once the one before was acknowledged and taken and the processor is not busy with an interrupt. Music, voices, films and other real-time sectors keep their pace.
 
 `--voices clear` calculates a second mix beside the original one. Each voice goes through a filter of eight samples in place of the console's four, and loud moments bend towards the limit in place of being cut. Echo, envelopes and everything a game can read come from the original mix.
 
