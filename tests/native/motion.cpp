@@ -144,6 +144,25 @@ void pieces() {
   }
 }
 
+// A street with cars of one model. The unit gets other points for them in every picture, and one of them comes and goes, so a wheel fits several cars.
+// No wheel may leave its car, and nothing may be drawn out from one car to the next.
+void traffic() {
+  World w; w.m.rate = 1; w.m.most = 3; w.m.check = true; float worst = 0;
+  for (u32 n = 0; n < 14; n++) {
+    const Camera a{0, 0, float(n ? n - 1 : 0) * 12, 0}, b{0, 0, float(n) * 12, 0}; w.begin();
+    for (u32 j = 0; j < 6; j++) for (u32 i = 0; i < 8; i++) { const float x = float(i) * 200 - 700, z = float(j) * 200 + 700; const Place p[] = {{x, 150, z}, {x + 200, 150, z}, {x, 150, z + 200}}; const u32 k = (j * 8 + i) * 3 + 100, ids[] = {k, k + 1, k + 2}; w.triangle(p, p, a, b, ids); }
+    std::vector<std::pair<u32, float>> goes; for (u32 car = 0; car < 4; car++) {
+      if (car == 0 && n % 4 > 1) continue; auto at = [&](float x, float y, float z, u32 n_) { return Place{float(car) * 95 - 150 + x + float(n_) * (car & 1 ? 5.f : -4.f), 120 + y, 850 + z}; };
+      const u32 from = w.list; auto part = [&](Place c0, Place c1, Place c2, u32 id) { const Place p[] = {at(c0.x, c0.y, c0.z, n), at(c1.x, c1.y, c1.z, n), at(c2.x, c2.y, c2.z, n)}; const u32 o = n ? n - 1 : 0; const Place q[] = {at(c0.x, c0.y, c0.z, o), at(c1.x, c1.y, c1.z, o), at(c2.x, c2.y, c2.z, o)}; const u32 ids[] = {id, id + 1, id + 2}; w.triangle(p, q, a, b, ids); };
+      for (u32 k = 0; k < 8; k++) part({float(k % 4) * 18, float(k / 4) * -14, 0}, {float(k % 4) * 18 + 18, float(k / 4) * -14, 0}, {float(k % 4) * 18, float(k / 4) * -14 - 14, 0}, 20000 + n * 1000 + car * 100 + k * 3);
+      for (u32 k = 0; k < 4; k++) part({float(k) * 20, 8, 2}, {float(k) * 20 + 8, 8, 2}, {float(k) * 20 + 4, 16, 2}, 20000 + n * 1000 + car * 100 + 50 + k * 3);
+      goes.push_back({from, 0});
+    }
+    const float off = w.finish(); if (n > 3) worst = std::max(worst, off); w.show();
+  }
+  u32 stretched = 0; for (u32 s : w.m.stretches) stretched += s; if (stretched || worst > 6) printf("traffic: %u stretched, a corner is %.2f pixels off\n", stretched, worst); CHECK(!stretched); CHECK(worst <= 6);
+}
+
 // Which picture is shown each time, for games that take one, two or three times of the screen for theirs.
 void pace() {
   auto run = [](u32 rate, u32 fields, u32 most) {
@@ -154,7 +173,19 @@ void pace() {
   CHECK(run(1, 1, 3) == "00"); CHECK(run(1, 2, 3) == "1010"); CHECK(run(1, 3, 3) == "120120");
   CHECK(run(2, 1, 3) == "1010"); CHECK(run(2, 2, 3) == "12301230"); CHECK(run(2, 3, 5) == "123450123450");
   CHECK(run(2, 3, 3) == "112200112200"); CHECK(run(2, 2, 1) == "11001100");                // without memory for more, each one is shown twice
+  // A regular alternation of one and two fields must not hold the second half of every long picture.
+  // A late field on its own, or a gap long enough to lose the rhythm, must not predict another one.
+  Motion m; m.rate = 2; m.most = 3; Follower::Draw d{}; d.right = 319; d.bottom = 511; u32 y = 0;
+  auto flip = [&](u32 fields) {
+    Follower::Vertex v[4]{}; m.shape(d, v, 4, 0, Motion::None); y ^= 240;
+    for (u32 n = 0; n < fields; n++) m.field();
+    m.shown({0, y, 320, 240, false, false}); m.resolve();
+    std::string out; for (u32 n = 0; n < 4; n++) out += char('0' + m.choose());
+    return out;
+  };
+  for (u32 n = 0; n < 6; n++) { auto a = flip(1), b = flip(2); if (n >= 3) { CHECK(a == "1230"); CHECK(b == "1000"); } }
+  flip(10); flip(1); flip(2); CHECK(flip(1) == "1000");
 }
 }  // namespace
 
-int main() { world(); swapped(); left(false, false); left(true, false); left(false, true); cutoff(); jump(); pieces(); pace(); printf(failed ? "pictures in between: %d checks failed\n" : "pictures in between: all checks passed\n", failed); return failed != 0; }
+int main() { world(); swapped(); left(false, false); left(true, false); left(false, true); cutoff(); jump(); pieces(); traffic(); pace(); printf(failed ? "pictures in between: %d checks failed\n" : "pictures in between: all checks passed\n", failed); return failed != 0; }

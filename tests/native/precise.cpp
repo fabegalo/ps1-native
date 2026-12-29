@@ -35,6 +35,14 @@ int main() {
   p.frame += 10; project(150, 60); CHECK(!draw(0, 0, e) && !e[3]);              // too far away to be the middle of this surface
   p.frame += 10; for (auto& c : {corner(0, 0), corner(0.5f, 0), corner(0, 0.5f)}) p.add(c.key, c.x, c.y, c.w, true);
   at[1][1] = corner(0.5f, 0.5f); CHECK(!draw(0, 0, e));                         // depths that the game may have changed say nothing
+  // A neighbour of the same model takes the corner that was worked out, also when its own ones are much closer. Else the two shapes come apart.
+  { Precise o; const Precise::Point* c[4]; const s32 uv[4][2] = {{0, 0}, {32, 0}, {0, 32}, {32, 32}}; auto at = [](s32 x, s32 y) { return u32(x & 0xffff) | u32(y) << 16; };
+    const u32 key[] = {at(100, 100), at(200, 100), at(100, 200), at(230, 235)}; o.add(key[0], 100.5f, 100.5f, 300, false, false, 1, 5); o.add(key[1], 200.5f, 100.5f, 200, false, false, 2, 5); o.add(key[2], 100.5f, 200.5f, 200, false, false, 3, 5);
+    CHECK(o.find(key, 4, c) == 3 && o.fourth(key, uv, c)); auto* corner = c[3]; o.add(at(500, 100), 500.5f, 100.5f, 400, false, false, 4, 5); o.add(at(500, 400), 500.5f, 400.5f, 400, false, false, 5, 5);
+    const u32 beside[] = {at(500, 100), at(500, 400), key[3]}; CHECK(corner && o.find(beside, 3, c) == 3 && c[2] == corner);
+    // A corner that comes out far outside of a small shape belongs to another surface, however large the shape would be with it.
+    Precise t; const u32 small[] = {at(100, 100), at(140, 100), at(100, 140), at(135, 135)}; t.add(small[0], 100.5f, 100.5f, 400, false, false, 1, 5); t.add(small[1], 140.5f, 100.5f, 275, false, false, 2, 5); t.add(small[2], 100.5f, 140.5f, 275, false, false, 3, 5);
+    CHECK(t.find(small, 4, c) == 3 && !t.fourth(small, uv, c)); }
   // Several vertices share a pixel. The one of the same model is right, even when another was calculated closer to the rest.
   { Precise o; const u32 key[] = {10 | 10 << 16, 90 | 10 << 16, 10 | 90 << 16}; const Precise::Point* c[4];
     o.add(key[2], 10.5f, 90.5f, 500, false, false, 3, 5); for (u32 i = 0; i < 40; i++) o.add(200 + i, float(200 + i), 0, 500, false, false, 50 + i, 5);

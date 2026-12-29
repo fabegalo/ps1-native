@@ -85,8 +85,8 @@ u32 finishing(Gpu& gpu, Enhanced& e) {
   e.blend = was; return bad;
 }
 // Pictures in between. A square moves 24 pixels from one picture to the next, over scenery that stays: half of the way it must be 12 pixels on, and all else as in the game's own picture.
-u32 between(Gpu& gpu, Enhanced& e) {
-  u32 bad = 0; e.smoothness(1); if (!e.between()) { printf("between: no room\n"); e.smoothness(0); return 1; }
+u32 between(Gpu& gpu, Enhanced& e, u32 rate = 1) {
+  u32 bad = 0; e.smoothness(rate); if (e.between() < 2 * rate - 1) { printf("between: no room for %u pictures\n", 2 * rate - 1); e.smoothness(0); return 1; }
   auto fill = [&](u32 op, u32 color, u32 x, u32 y, u32 w, u32 h) { gpu.gp0(op << 24 | color); gpu.gp0(x | y << 16); gpu.gp0(w | h << 16); };
   std::mt19937 random(7); fill(2, 0, 0, 0, 1024, 511); gpu.gp0(0xa0000000); gpu.gp0(640); gpu.gp0(64 | 64 << 16); for (u32 i = 0; i < 64 * 32; i++) gpu.gp0(u32(random()) | 0x00010001);
   gpu.gp1(0x03000000); gpu.gp1(0x08000001); auto show = [&](u32 y) { gpu.gp1(0x05000000 | y << 10); };
@@ -95,10 +95,24 @@ u32 between(Gpu& gpu, Enhanced& e) {
     const u32 y = n & 1 ? 240 : 0, x = 20 + 24 * (n % 5); gpu.gp0(0xe3000000 | y << 10); gpu.gp0(0xe4000000 | 319 | (y + 239) << 10); gpu.gp0(0xe5000000 | y << 11); gpu.gp0(0xe6000000); gpu.gp0(0xe1000400 | 10 | 2 << 7);
     fill(2, 0x402010, 0, y, 320, 240); gpu.gp0(0x65808080); gpu.gp0(200 | 150 << 16); gpu.gp0(0); gpu.gp0(48 | 40 << 16); fill(0x60, 0x30c060, x, 60, 24, 24); e.present(false, Tv::Off); show(y); e.present(false, Tv::Off);
     if (n < 6 || !(n % 5)) continue;
-    const Gpu::Display d{0, y, 320, 240, false, false}; bool ok = e.capture(own, d, 320, 240, false); e.look(1); ok &= e.capture(half, d, 320, 240, false); e.look(0); if (!ok) return 1;
+    const Gpu::Display d{0, y, 320, 240, false, false}; bool ok = e.capture(own, d, 320, 240, false); e.look(rate); ok &= e.capture(half, d, 320, 240, false); e.look(0); if (!ok) return 1;
     auto edge = [&](const Frame& f) { for (u32 i = 0; i < 320; i++) if ((f.pixels[72 * 320 + i] >> 8 & 255) > 150) return i; return 999u; };
     u32 other = 0; for (u32 j = 0; j < 240; j++) for (u32 i = 0; i < 320; i++) if (j < 60 || j >= 84) other += own.pixels[j * 320 + i] != half.pixels[j * 320 + i];
     if (edge(own) != x || edge(half) != x - 12 || other) { bad++; printf("between: picture %u: the square is at %u and %u, expected %u and %u, %u other pixels differ\n", n, edge(own), edge(half), x, x - 12, other); }
+    if (rate == 2) for (u32 at : {1u, 3u}) {
+      e.look(at); ok = e.capture(half, d, 320, 240, false); e.look(0);
+      if (!ok || edge(half) != x - 24 + at * 6) { bad++; printf("quarter %u: picture %u: got %u, expected %u\n", at, n, edge(half), x - 24 + at * 6); }
+    }
+  }
+  if (rate == 2 && e.size() == 16) {
+    // The first mask check must not see the depth of another picture. The protected square stays green.
+    gpu.gp0(0xe6000001); fill(0x60, 0x00f800, 40, 32, 8, 8); e.present(false, Tv::Off);
+    gpu.gp0(0xe6000002); fill(0x60, 0x0000f8, 40, 32, 8, 8); e.present(false, Tv::Off);
+    gpu.gp0(0xe6000000); e.present(false, Tv::Off);
+    for (u32 at = 0; at <= e.between(); at++) {
+      e.look(at); bool ok = e.capture(half, {0, 240, 320, 240, false, false}, 320, 240, false); e.look(0);
+      if (!ok || (half.pixels[36 * 320 + 44] >> 8 & 255) < 200) { bad++; printf("mask lost in picture %u\n", at); }
+    }
   }
   e.smoothness(0); return bad;
 }
@@ -107,6 +121,20 @@ u32 gaps(Gpu& gpu, Enhanced& e) {
   gpu.gp0(0xe6000000); gpu.gp0(0x02000000); gpu.gp0(0); gpu.gp0(320 | 240 << 16); gpu.gp0(0xa0000000); gpu.gp0(640); gpu.gp0(32 | 32 << 16); for (u32 i = 0; i < 32 * 16; i++) gpu.gp0(i < 31 * 16 ? 0x3e103e10 : 0x80008000);
   Follower::Draw d{}; d.right = 319; d.bottom = 239; d.placed = d.all = true; auto v = [](float x, float y, float s = 0, float t = 0) { return Follower::Vertex{x, y, 1, 200, 200, 200, s, t}; };
   auto box = [&](float x0, float y0, float x1, float y1) { e.triangle(d, {v(x0, y0, 0, 0), v(x1, y0, 31, 0), v(x0, y1, 0, 31)}); e.triangle(d, {v(x1, y0, 31, 0), v(x0, y1, 0, 31), v(x1, y1, 31, 31)}); };
+  // A face nearly edge-on gets wider to cover gaps. No part of its shading may go past either end of the gradient.
+  if (e.size() == 16) {
+    auto point = [&](float x, float y, float c) { auto p = v(x, y); p.r = p.g = p.b = c; return p; };
+    e.triangle(d, {point(220, 60, 80), point(250, 60, 80), point(235, 60.75f, 160)});
+    Frame detail; if (!e.capture(detail, {210, 56, 50, 8, false, false}, 50 * 16, 8 * 16, false)) return 1;
+    u32 low = 255, high = 0;
+    for (u32 pixel : detail.pixels) if (u32 c = pixel & 255) low = std::min(low, c), high = std::max(high, c);
+    if (low < 78 || low > 96 || high < 144 || high > 165) { printf("thin face: %u to %u outside the expected range\n", low, high); return 1; }
+    // An ordinary slope keeps its original gradient both inside and just beyond the edge.
+    e.triangle(d, {point(260, 60, 80), point(290, 60, 80), point(260, 68, 240)});
+    if (!e.capture(detail, {260, 56, 24, 8, false, false}, 24 * 16, 8 * 16, false)) return 1;
+    const u32 inside = detail.pixels[64 * detail.width + 32] & 255, outside = detail.pixels[61 * detail.width + 32] & 255;
+    if (inside < 82 || inside > 84 || outside < 78 || outside > 80) { printf("ordinary face: %u inside, %u outside\n", inside, outside); return 1; }
+  }
   box(50.2f, 50, 80.3f, 90); box(80.7f, 50, 110, 90); d.textured = true; d.page = 10 | 2 << 7; d.hidden = 8; box(150.2f, 50, 180.3f, 80.6f);
   Frame f; const u32 k = 6; if (!e.capture(f, {0, 0, 320, 240, false, false}, 320 * k, 240 * k, false)) return 1;
   u32 dark = 0, far_ = 0; for (u32 y = 0; y < 240 * k; y++) for (u32 x = 0; x < 320 * k; x++) {
@@ -138,6 +166,35 @@ u32 glow(Gpu& gpu, Enhanced& e) {
   for (u32 x = 180 * k; x < 300 * k; x++) { const s32 now = at(x, 120 * k); if (now < 24) drop = std::max(drop, at(x - 1, 120 * k) - now); last = now; }
   if (drop > 2 || last || near_ < 30) { printf("glow: ends with a step of %d, %d far away, %d beside\n", drop, last, near_); return 1; } return 0;
 }
+// Bloom must stay in the active picture, including when a game draws the bars itself.
+u32 bars(Gpu& gpu, Enhanced& e) {
+  const float sharp = e.sharp, bloom = e.bloom;
+  e.sharp = 1; e.bloom = 0.3f;
+  auto fill = [&](u32 color, u32 y, u32 h) { gpu.gp0(0x02000000 | color); gpu.gp0(y << 16); gpu.gp0(320 | h << 16); };
+  auto draw = [&](Frame& f) { return e.capture(f, {0, 0, 320, 240, false, false}, 960, 540, false); };
+  Frame f; u32 bad = 0;
+  fill(0, 0, 240); fill(0x202020, 12, 216); fill(0xffffff, 12, 4); fill(0xffffff, 224, 4);
+  // At a non-integral output ratio the edge itself can include a fraction of a black source pixel.
+  Frame reference; e.bloom = 0; const bool baseline = draw(reference); e.bloom = 0.3f;
+  if (!baseline || !draw(f)) bad++;
+  else {
+    u32 leak = 0;
+    for (u32 y = 0; y < 540; y++) if (y < 27 || y >= 513)
+      for (u32 x = 0; x < 960; x++) leak += (f.pixels[y * 960 + x] & 0xffffff) != 0;
+    u32 lost = 0;
+    for (u32 y : {27u, 512u}) for (u32 x = 0; x < 960; x++) {
+      const u32 at = y * 960 + x;
+      lost += !(reference.pixels[at] & 255) || (f.pixels[at] & 255) + 1 < (reference.pixels[at] & 255);
+    }
+    if (leak || lost) bad++, printf("bars: %u lit pixels, %u active pixels lost\n", leak, lost);
+  }
+  // A fading picture has dark pixels, not blank rows. A single line of text does not define a pair of bars either.
+  fill(0x080808, 0, 12); fill(0x080808, 228, 12);
+  if (!draw(f) || (f.pixels[480] & 255) < 6 || (f.pixels[26 * 960 + 480] & 255) < 20) bad++, printf("bars: faint picture or glow lost\n");
+  fill(0, 0, 240); fill(0xffffff, 12, 4);
+  if (!draw(f) || (f.pixels[26 * 960 + 480] & 255) < 20) bad++, printf("bars: normal glow lost\n");
+  e.sharp = sharp; e.bloom = bloom; return bad;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -151,6 +208,8 @@ int main(int argc, char** argv) {
   e->blend = blend;
   // Edges on whole pixels have nothing to smooth, so the comparison is the same. Every other time the way of drawing changes between rounds.
   const std::string edges = argc > 4 ? argv[4] : "original"; if (edges != "original" && !e->edges(true)) { printf("skipped: %s\n", SDL_GetError()); return 77; }
+  if (e->size() == 16) bad += between(gpu, *e, 2);
+  bad += bars(gpu, *e);
   for (u32 round = 0; round < rounds; round++) {
     if (edges == "changing" && round && !e->edges(!e->smoothEdges())) return 1;
     std::mt19937 engine(round); auto random = [&] { return u32(engine()); }; auto r = [&](u32 n) { return random() % n; }; char log[256]; std::vector<std::string> done;

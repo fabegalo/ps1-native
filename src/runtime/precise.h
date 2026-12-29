@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stddef.h>
+#include <utility>
 #include <vector>
 
 struct Precise {
@@ -62,10 +63,13 @@ struct Precise {
     if ((uv[k ^ 1][0] - uv[3 - k][0]) * (uv[k ^ 2][1] - uv[3 - k][1]) == (uv[k ^ 2][0] - uv[3 - k][0]) * (uv[k ^ 1][1] - uv[3 - k][1])) return false;   // the texture says nothing about the shape
     const float w = a->w + b->w - c->w; if (!(w > c->w / 8)) return false;
     const float x = (a->x * a->w + b->x * b->w - c->x * c->w) / w, y = (a->y * a->w + b->y * b->w - c->y * c->w) / w;
-    const float dx = x - float(s32(xy[k] << 21) >> 21), dy = y - float(s32(xy[k] << 5) >> 21), all[4][2] = {{a->x, a->y}, {b->x, b->y}, {c->x, c->y}, {x, y}}; float size = 0;
-    for (auto& q : all) for (auto& o : all) for (u32 i = 0; i < 2; i++) if (q[i] - o[i] > size) size = q[i] - o[i];
+    const float dx = x - float(s32(xy[k] << 21) >> 21), dy = y - float(s32(xy[k] << 5) >> 21); float all[4][2] = {{a->x, a->y}, {b->x, b->y}, {c->x, c->y}, {0, 0}}, size = 1e9f;
+    for (auto& last : {std::pair{x, y}, {x - dx, y - dy}}) {              // the smaller one of what the console draws and of this: a corner far away must not make room for itself
+      all[3][0] = last.first; all[3][1] = last.second; float side = 0; for (auto& q : all) for (auto& o : all) for (u32 i = 0; i < 2; i++) side = std::max(side, q[i] - o[i]);
+      size = std::min(size, side);
+    }
     const float reach = size * 0.75f + 1.5f; if (dx * dx + dy * dy > reach * reach) return false;      // bent on purpose, or another surface
-    p[k] = add(xy[k], x, y, w, false, true, a->id && b->id && c->id ? ((a->id ^ b->id) * 0x9e3779b1u ^ c->id) | 1 : 0); partial--; whole++; completed++; return true;
+    p[k] = add(xy[k], x, y, w, false, true, a->id && b->id && c->id ? ((a->id ^ b->id) * 0x9e3779b1u ^ c->id) | 1 : 0, a->seen == b->seen && a->seen == c->seen ? a->seen : 0); partial--; whole++; completed++; return true;
   }
   // Large scenery comes in pieces, each one with its own position. A corner that two of them share is calculated twice, and comes out
   // a part of a pixel apart. The console rounds that away; at a higher resolution the background shows through the gap. Within one

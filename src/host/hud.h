@@ -17,13 +17,13 @@ public:
   // A shape that the geometry unit placed. What was flat before it is scenery. The corners of a map can meet a place of the unit by chance,
   // so it takes more than one or two shapes. True when this one may belong to the flat art and has to be given to flat() too.
   bool scene(const Follower::Draw& d, const Follower::Vertex (&v)[3], bool room) {
-    const bool maybe = (begun || !after.empty()) && (!d.all || ++fresh < 3); if (!maybe) after.clear(), begun = false, fresh = 0;
+    const bool maybe = (begun || !after.empty()) && (!d.all || ++fresh < 3); if (!maybe) recall(), after.clear(), begun = false, fresh = 0;
     if (!all) left = d.left, right = d.right, top = d.top, bottom = d.bottom;
-    left = std::min(left, d.left); right = std::max(right, d.right); top = std::min(top, d.top); bottom = std::max(bottom, d.bottom); all++; made = room; idle = false;
+    left = std::min(left, d.left); right = std::max(right, d.right); top = std::min(top, d.top); bottom = std::max(bottom, d.bottom); all++; roomy += room; made = roomy * 2 > all; idle = false;   // one splinter says nothing about the whole scene
     u32 h = 0; for (auto& p : v) h = (h ^ u32(s32(p.x) - left) ^ u32(s32(p.y) - top) << 12) * 0x9e3779b1u, h ^= h >> 15;
     u32& was = stamps[h & (Stamps - 1)]; same += was + 1 == picture; was = picture; return maybe;
   }
-  bool over() const { return all && made; }
+  bool over() const { return made; }                                   // also after its last picture was complete: a busy game shows it first and draws the letters then
   bool any() const { return all; }
   float middle() const { return float(left) + float(right - left + 1) / 2; }
   bool other(const Follower::Draw& d) const { return all && (d.left > right || d.right < left || d.top > bottom || d.bottom < top); }   // drawing went on to the next picture
@@ -40,8 +40,9 @@ public:
   }
   // Calls f(piece, middle) for the pieces that go towards the middle. When the picture is not over, what comes next goes on from here.
   template<class F> void finish(bool over, F f) {
-    if (!all) { after.clear(); return; }
-    if (after.empty() && !over) return;
+    if (!all) recall(), after.clear();
+    for (auto& p : early) moved++, f(p, float(left) + float(right - left + 1) / 2);
+    early.clear(); if (!all || (after.empty() && !over)) return;
     const bool view = same * 2 < all; const float width = float(right - left + 1); u32 start = begun && !after.empty() ? 0 : ~0u;
     for (auto& p : after) if (!p.doubt) {
       auto& s = places[key(p)]; if (s.last == picture) continue;
@@ -59,13 +60,18 @@ public:
     for (u32 i = start; i < after.size(); i++) if (!whole(after[i])) moved++, f(after[i], float(left) + width / 2);
     if (places.size() > 4096) std::erase_if(places, [&](auto& p) { return picture - p.second.last > 600; });
     if (places.size() > 4096) places.clear();
-    after.clear(); if (over) all = same = waited = fresh = 0, begun = false, picture++;
+    after.clear(); if (over) all = roomy = same = waited = fresh = 0, begun = false, picture++;
   }
 
 private:
   struct Seen { u32 last = 0; u8 times = 0; };
   static constexpr u32 Stamps = 1 << 14; static constexpr u8 Enough = 6;   // pictures with a moving view in which it stayed in place
   static u32 key(const Piece& p) { return u32(s32(p.x0) + 1024) >> 2 | u32(s32(p.y0) + 1024) >> 2 << 10 | u32(p.look == ~0u) << 20; }
-  std::vector<Piece> after; std::unordered_map<u32, Seen> places; std::unordered_set<u32> looks; std::vector<u32> stamps = std::vector<u32>(Stamps);
-  u32 picture = 2, all = 0, same = 0, waited = 0, fresh = 0; u64 screen = 0; bool begun = false, idle = false; s32 left = 0, right = 0, top = 0, bottom = 0; bool made = false;
+  // Sparks and splinters can fly in front of the letters. What lay over the scene for long is still known then, by its place and its texture.
+  void recall() {
+    if (!made) return; const float width = float(right - left + 1);
+    for (auto& p : after) if (!p.doubt && p.x1 - p.x0 < width * 0.9f) if (const auto s = places.find(key(p)); s != places.end() && s->second.times >= Enough && (p.look == ~0u || looks.count(p.look))) early.push_back(p);
+  }
+  std::vector<Piece> after, early; std::unordered_map<u32, Seen> places; std::unordered_set<u32> looks; std::vector<u32> stamps = std::vector<u32>(Stamps);
+  u32 picture = 2, all = 0, roomy = 0, same = 0, waited = 0, fresh = 0; u64 screen = 0; bool begun = false, idle = false; s32 left = 0, right = 0, top = 0, bottom = 0; bool made = false;
 };

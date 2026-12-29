@@ -11,6 +11,23 @@ constexpr u32 Dithered = 1u << 20, Smooth = 1u << 21, Samples = 22, Pattern = 1u
 constexpr u32 Everywhere = 0xff00ff00, FirstNumber = 0x00800000, LastNumber = 0x3f7ffff0;   // the numbers are depths between 0 and 1
 constexpr SDL_Rect All{0, 0, 1024, 512};
 
+// A game may draw its own black bars inside the display. Look for a matching pair of completely black
+// bands ending in two long edges. A bright object on a dark background must still have its glow.
+u32 letterbox(const Gpu& gpu, const Gpu::Display& d) {
+  if (d.deep || d.height < 64 || d.width < 64) return 0;
+  auto lit = [&](u32 y) {
+    const u16* row = &gpu.vram[((d.y + y) & 511) * 1024];
+    u32 n = 0;
+    for (u32 x = 0; x < d.width; x++) n += (row[(d.x + x) & 1023] & 0x7fff) != 0;
+    return n;
+  };
+  for (u32 y = 0; y < d.height / 4; y++) {
+    const u32 top = lit(y), bottom = lit(d.height - y - 1);
+    if (top || bottom) return y >= 2 && std::min(top, bottom) * 3 >= d.width ? y : 0;
+  }
+  return 0;
+}
+
 u64 columns(u32 x, u32 w) { u64 m = 0; for (u32 i = x >> 4; i <= (x + w - 1) >> 4; i++) m |= u64(1) << (i & 63); return m; }
 template<class F> void rows(u32 y, u32 h, F f) { for (u32 i = y >> 4; i <= (y + h - 1) >> 4; i++) f(i & 31); }
 // Splits an area where it passes the edges of video memory.
@@ -33,7 +50,7 @@ Enhanced::~Enhanced() {
   for (auto* p : pipelines) SDL_ReleaseGPUGraphicsPipeline(device, p);
   for (auto* p : {toWindow, toMemory, tubeToWindow, tubeToMemory, sending, receiving, glowing, filming, toStage, tubeToStage, growing, blooming, finishToWindow, finishToMemory, finishToLight}) SDL_ReleaseGPUGraphicsPipeline(device, p);
   for (auto& w : worlds) release(w);
-  for (auto* t : {memory, picture, finer, mask, before, signal, light, glow, frame, stage, small, halo[0], halo[1]}) SDL_ReleaseGPUTexture(device, t);
+  for (auto* t : {memory, picture, finer, mask, before, leanBefore, signal, light, glow, frame, stage, small, halo[0], halo[1]}) SDL_ReleaseGPUTexture(device, t);
   for (auto* s : {drawPoint, drawPixel, corner, screenPixel, tubePixel, finishPixel}) SDL_ReleaseGPUShader(device, s);
   SDL_ReleaseGPUSampler(device, nearest); SDL_ReleaseGPUSampler(device, smooth);
   SDL_ReleaseGPUBuffer(device, points); SDL_ReleaseGPUTransferBuffer(device, pointsOut); SDL_ReleaseGPUTransferBuffer(device, pixelsOut);
@@ -66,7 +83,7 @@ bool Enhanced::start(const std::string& driver, std::string& error) {
   constexpr auto Exact = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, Wide = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
   if (ok) ok = (toMemory = screenPipeline(screenPixel, Exact)) && (tubeToMemory = screenPipeline(tubePixel, Exact)) && (finishToMemory = screenPipeline(finishPixel, Exact))
     && (toStage = screenPipeline(screenPixel, Wide)) && (tubeToStage = screenPipeline(tubePixel, Wide)) && (growing = screenPipeline(uf, Wide)) && (blooming = screenPipeline(bf, Wide)) && (finishToLight = screenPipeline(finishPixel, Wide)) && (sending = screenPipeline(gf, Wide)) && (receiving = screenPipeline(rf, Wide)) && (glowing = screenPipeline(lf, Wide)) && (filming = screenPipeline(ff, Wide));
-  if (ok && window) ok = windowPipelines(), output(false, false);
+  if (ok && window) ok = windowPipelines(), output(false);
   for (auto* s : {gf, rf, lf, ff, uf, bf}) if (s) SDL_ReleaseGPUShader(device, s);
   if (!ok) return failed("cannot prepare the enhanced picture");
 
@@ -96,20 +113,21 @@ bool Enhanced::windowPipelines() {
   for (auto& p : all) { SDL_ReleaseGPUGraphicsPipeline(device, p.to); ok &= (p.to = screenPipeline(p.pixel, format)) != nullptr; } return ok;
 }
 
-bool Enhanced::output(bool adaptive, bool hdr) {
+bool Enhanced::output(bool hdr) {
   if (!window) return !hdr;
   const auto about = SDL_GetWindowProperties(window);
   const bool bright = hdr && SDL_GetBooleanProperty(about, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false) && SDL_WindowSupportsGPUSwapchainComposition(device, window, SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR);
   white = bright ? std::max(SDL_GetFloatProperty(about, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1), 0.1f) : 0; headroom = std::clamp(SDL_GetFloatProperty(about, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1), 1.f, 3.f);
   const auto form = bright ? SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR : SDL_GPU_SWAPCHAINCOMPOSITION_SDR, was = SDL_GetGPUSwapchainTextureFormat(device, window) == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ? SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR : SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
-  // The session keeps the console's own pace, so showing a frame must not wait for the monitor. An adaptive monitor starts when a picture arrives, and must get it at once.
-  using Mode = SDL_GPUPresentMode; const Mode first = adaptive ? SDL_GPU_PRESENTMODE_IMMEDIATE : SDL_GPU_PRESENTMODE_MAILBOX, second = adaptive ? SDL_GPU_PRESENTMODE_MAILBOX : SDL_GPU_PRESENTMODE_IMMEDIATE;
-  for (Mode mode : {first, second, SDL_GPU_PRESENTMODE_VSYNC}) if (SDL_WindowSupportsGPUPresentMode(device, window, mode) && SDL_SetGPUSwapchainParameters(device, window, form, mode)) break;
+  // The session keeps the console's own pace, so showing a frame must not wait for the monitor. The newest picture is shown at the next scan and never in the middle of one:
+  // many screens that can vary their rate have it turned off, and pictures handed over at once were then cut in two by a horizontal line.
+  using Mode = SDL_GPUPresentMode;
+  for (Mode mode : {SDL_GPU_PRESENTMODE_MAILBOX, SDL_GPU_PRESENTMODE_IMMEDIATE, SDL_GPU_PRESENTMODE_VSYNC}) if (SDL_WindowSupportsGPUPresentMode(device, window, mode) && SDL_SetGPUSwapchainParameters(device, window, form, mode)) break;
   if (form != was) { SDL_WaitForGPUIdle(device); if (!windowPipelines()) return false; }
   return bright == hdr;
 }
 
-SDL_GPUTexture* Enhanced::surface(SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, u32 count) {
+SDL_GPUTexture* Enhanced::surface(SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, u32 count, u32 scale) {
   SDL_GPUTextureCreateInfo i{}; i.format = format; i.usage = usage; i.width = 1024 * scale; i.height = 512 * scale; i.layer_count_or_depth = i.num_levels = 1;
   i.sample_count = count >= 4 ? SDL_GPU_SAMPLECOUNT_4 : count == 2 ? SDL_GPU_SAMPLECOUNT_2 : SDL_GPU_SAMPLECOUNT_1; return SDL_CreateGPUTexture(device, &i);
 }
@@ -117,22 +135,34 @@ void Enhanced::release(World& w) { for (auto* t : {w.picture, w.mask, w.finer}) 
 
 void Enhanced::smoothness(u32 rate) {
   if (gpu.follower != this) return;
-  // Each picture in between takes as much graphics memory as the game's own. All of them together get up to 2 GB.
-  const u64 one = u64(1024 * scale) * (512 * scale) * (samples > 1 ? 4 + 8 * samples : 8);
+  // The card gets a whole picture of the game and those before it at once, and little to do afterwards. With only two waiting for it the next ones were not shown at all.
+  if (window && bool(rate) != bool(motion.rate)) SDL_SetGPUAllowedFramesInFlight(device, rate ? 3 : 2);
+  // Each picture in between is drawn as often as the game's own. At 16 times that is far more than a screen can show, and three of them kept the
+  // graphics card from being ready in time. They get what the screen shows. All of them together take up to 2 GB.
+  if (const u32 is = fitting(); is != lean) { for (auto& w : worlds) release(w); worlds.clear(); SDL_ReleaseGPUTexture(device, leanBefore); leanBefore = nullptr; lean = is; }
+  const u64 one = u64(1024 * lean) * (512 * lean) * (samples > 1 ? 4 + 8 * samples : 8);
   motion.clear(); motion.rate = rate; motion.most = rate ? u32(std::clamp<u64>((u64(2) << 30) / one, 1, 5)) : 0;
   if (batch.empty() && uploads.empty()) grow();
 }
 
+// The size of the pictures in between: at least one pixel for each one of the screen.
+u32 Enhanced::fitting() const {
+  if (scale <= 8) return scale;
+  int w = 0, h = 0; return window && SDL_GetWindowSizeInPixels(window, &w, &h) && h > 240 * 8 ? std::min(scale, 12u) : 8;
+}
+
 // Makes room for the pictures in between, with nothing left to draw. A new one starts as the game's own picture.
 void Enhanced::grow() {
+  if (motion.rate && fitting() != lean) return smoothness(motion.rate);          // the window went to a larger or smaller screen
   // Most games finish a picture every second time. Room for that is made at once, because making it later is seen as a pause.
   const u32 need = motion.rate ? std::max(motion.needed(), std::min(motion.most, motion.rate * 2 - 1)) : 0; idle = need < worlds.size() ? idle + 1 : 0;
   if (idle > 300) { while (worlds.size() > need) release(worlds.back()), worlds.pop_back(); idle = 0; }
   bool fresh_ = false;
   while (worlds.size() < need) {
-    World w; w.picture = surface(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, 1); w.mask = surface(SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, samples);
-    if (samples > 1) w.finer = surface(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, samples);
-    if (!w.picture || !w.mask || (samples > 1 && !w.finer)) { release(w); motion.most = u32(worlds.size()); break; }
+    World w; w.picture = surface(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, 1, lean); w.mask = surface(SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, samples, lean);
+    if (samples > 1) w.finer = surface(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, samples, lean);
+    if (lean != scale && !leanBefore) leanBefore = surface(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, 1, lean);
+    if (!w.picture || !w.mask || (samples > 1 && !w.finer) || (lean != scale && !leanBefore)) { release(w); motion.most = u32(worlds.size()); break; }
     w.born = fresh_ = true; worlds.push_back(w);
   }
   if (fresh_) { sample(0, 0, 1024, 512); copies.push_back({0, 0, 1024, 512}); Tiles was; SDL_memcpy(was, dirty, sizeof was); whole(Restore | Copied, 0, 0, 1024, 512, 0, 0, 0, 0); SDL_memcpy(dirty, was, sizeof was); newStep(); }
@@ -160,7 +190,7 @@ bool Enhanced::targets(u32 count) {
     i.target_info.color_target_descriptions = &target; i.target_info.num_color_targets = 1; i.target_info.has_depth_stencil_target = true; i.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     i.multisample_state.sample_count = rate; if (!(made[n] = SDL_CreateGPUGraphicsPipeline(device, &i))) return give();
   }
-  if (!(newMask = surface(SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, count)) || (count > 1 && !(newFiner = surface(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, count)))) return give();
+  if (!(newMask = surface(SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, count, scale)) || (count > 1 && !(newFiner = surface(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, count, scale)))) return give();
   for (u32 n = 0; n < Pipelines; n++) std::swap(made[n], pipelines[n]);
   std::swap(newMask, mask); std::swap(newFiner, finer); samples = count; give(); for (auto& w : worlds) release(w); worlds.clear(); if (motion.rate) { batch.clear(); uploads.clear(); smoothness(motion.rate); } return true;
 }
@@ -382,7 +412,15 @@ void Enhanced::grow(Point* p) {
     for (int k = 0; k < 3; k++) { part[k] = (part[k] * less + (k == i)) / was[k].w; w += part[k]; high = std::max(high, 1 / was[k].w); }
     p[i].x = was[i].x + x; p[i].y = was[i].y + y; if (!(w > high * 0.05f)) continue;
     auto at = [&](float Point::*m) { return (was[0].*m * part[0] + was[1].*m * part[1] + was[2].*m * part[2]) / w; };
-    p[i].w = 1 / w; p[i].r = at(&Point::r); p[i].g = at(&Point::g); p[i].b = at(&Point::b); p[i].u = at(&Point::u); p[i].v = at(&Point::v);
+    // Across a thin face, extending a steep gradient paints a dark or bright line. Fade to the range of the
+    // original colours as the extension grows from one eighth to one quarter of the triangle. Keep ordinary gradients exact.
+    const float limit = std::clamp(most * 8 - 1, 0.f, 1.f);
+    auto light = [&](float Point::*m) {
+      const float shade = at(m); if (!limit) return shade;
+      const auto [low, top] = std::minmax({was[0].*m, was[1].*m, was[2].*m});
+      return shade + limit * (std::clamp(shade, low, top) - shade);
+    };
+    p[i].w = 1 / w; p[i].r = light(&Point::r); p[i].g = light(&Point::g); p[i].b = light(&Point::b); p[i].u = at(&Point::u); p[i].v = at(&Point::v);
     for (int s = 0; s < 3; s++) for (float Side::*m : {&Side::away, &Side::u, &Side::v}) p[i].side[s].*m = (was[0].side[s].*m * part[0] + was[1].side[s].*m * part[1] + was[2].side[s].*m * part[2]) / w;
   }
 }
@@ -456,13 +494,13 @@ bool Enhanced::run(SDL_GPUCommandBuffer* commands) {
   }
   for (size_t i = 0; i + 2 < list.size(); i += 3) if (list[i].how[1] & Grown && !(list[i].how[0] & Restore)) grow(&list[i]);
   step.push_back({(u32)uploads.size(), (u32)copies.size(), (u32)batch.size()});
-  auto fit = [&](SDL_GPUTransferBuffer*& b, u32& size, size_t need) { if (need <= size) return; SDL_ReleaseGPUTransferBuffer(device, b); size = u32(need + need / 2); SDL_GPUTransferBufferCreateInfo i{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0}; b = SDL_CreateGPUTransferBuffer(device, &i); };
+  auto fit = [&](SDL_GPUTransferBuffer*& b, u32& size, size_t need) { if (need <= size) return; SDL_ReleaseGPUTransferBuffer(device, b); size = u32(need + need / 2); SDL_GPUTransferBufferCreateInfo i{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0}; if (!(b = SDL_CreateGPUTransferBuffer(device, &i))) size = 0; };
   auto send = [&](SDL_GPUTransferBuffer* b, const void* data, size_t size) { void* to = b ? SDL_MapGPUTransferBuffer(device, b, true) : nullptr; if (!to) return false; SDL_memcpy(to, data, size); SDL_UnmapGPUTransferBuffer(device, b); return true; };
   bool ok = true;
   if (!pixels.empty()) { fit(pixelsOut, pixelsOutSize, pixels.size() * 2); ok &= send(pixelsOut, pixels.data(), pixels.size() * 2); }
   if (u32 size = u32(list.size() * sizeof(Point))) {
     fit(pointsOut, pointsOutSize, size); ok &= send(pointsOut, list.data(), size);
-    if (size > pointsSize) { SDL_ReleaseGPUBuffer(device, points); pointsSize = pointsOutSize; SDL_GPUBufferCreateInfo i{SDL_GPU_BUFFERUSAGE_VERTEX, pointsSize, 0}; ok &= (points = SDL_CreateGPUBuffer(device, &i)) != nullptr; }
+    if (size > pointsSize) { SDL_ReleaseGPUBuffer(device, points); pointsSize = std::max(pointsOutSize, size); SDL_GPUBufferCreateInfo i{SDL_GPU_BUFFERUSAGE_VERTEX, pointsSize, 0}; if (!(points = SDL_CreateGPUBuffer(device, &i))) pointsSize = 0, ok = false; }
   }
   for (size_t n = 0; ok && n + 1 < step.size(); n++) {
     const Step &from = step[n], &to = step[n + 1];
@@ -474,10 +512,12 @@ bool Enhanced::run(SDL_GPUCommandBuffer* commands) {
     }
     const bool wasFresh = fresh;
     for (u32 of = 0; of <= worlds.size(); of++) {
-    World main{picture, mask, finer}; World& on = of ? worlds[of - 1] : main; fresh = of ? on.born : wasFresh;
-    if (from.copies != to.copies) {
+    World main{picture, mask, finer}; World& on = of ? worlds[of - 1] : main; fresh = of ? on.born : wasFresh; const u32 k = of ? lean : scale; auto* const under = k != scale ? leanBefore : before;
+    if (from.copies != to.copies && on.born && k != scale) {      // it starts from the game's own, made smaller
+      for (u32 i = from.copies; i < to.copies; i++) { auto& a = copies[i]; SDL_GPUBlitInfo b{}; b.source = {picture, 0, 0, a.x * scale, a.y * scale, a.w * scale, a.h * scale}; b.destination = {under, 0, 0, a.x * k, a.y * k, a.w * k, a.h * k}; b.load_op = SDL_GPU_LOADOP_LOAD; b.filter = SDL_GPU_FILTER_LINEAR; SDL_BlitGPUTexture(commands, &b); }
+    } else if (from.copies != to.copies) {
       auto* pass = SDL_BeginGPUCopyPass(commands);
-      for (u32 i = from.copies; i < to.copies; i++) { auto& a = copies[i]; SDL_GPUTextureLocation s{on.born ? picture : on.picture, 0, 0, a.x * scale, a.y * scale, 0}, d = s; d.texture = before; SDL_CopyGPUTextureToTexture(pass, &s, &d, a.w * scale, a.h * scale, 1, false); }
+      for (u32 i = from.copies; i < to.copies; i++) { auto& a = copies[i]; SDL_GPUTextureLocation s{on.born ? picture : on.picture, 0, 0, a.x * k, a.y * k, 0}, d = s; d.texture = under; SDL_CopyGPUTextureToTexture(pass, &s, &d, a.w * k, a.h * k, 1, false); }
       SDL_EndGPUCopyPass(pass);
     }
     on.born = false;
@@ -485,19 +525,20 @@ bool Enhanced::run(SDL_GPUCommandBuffer* commands) {
     SDL_GPUColorTargetInfo color{}; color.texture = on.finer ? on.finer : on.picture; if (on.finer) color.resolve_texture = on.picture; color.load_op = fresh ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD; color.store_op = on.finer ? SDL_GPU_STOREOP_RESOLVE_AND_STORE : SDL_GPU_STOREOP_STORE;
     SDL_GPUDepthStencilTargetInfo depth{}; depth.texture = on.mask; depth.clear_depth = 1; depth.load_op = color.load_op; depth.store_op = SDL_GPU_STOREOP_STORE; depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE; depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth); fresh = false; steps += !of;
-    SDL_GPUViewport view{0, 0, float(1024 * scale), float(512 * scale), 0, 1}; SDL_SetGPUViewport(pass, &view);
+    SDL_GPUViewport view{0, 0, float(1024 * k), float(512 * k), 0, 1}; SDL_SetGPUViewport(pass, &view);
     SDL_GPUBufferBinding b{points, 0}; if (points) SDL_BindGPUVertexBuffers(pass, 0, &b, 1);
     u32 bound = ~0u;
     for (u32 i = from.batches; i < to.batches; i++) {
       auto& d = batch[i]; if (d.made && !of) continue; batches += !of;
-      if (bound != d.pipeline) { bool first = bound == ~0u; SDL_BindGPUGraphicsPipeline(pass, pipelines[bound = d.pipeline]); if (first) { SDL_GPUTextureSamplerBinding s[] = {{memory, nearest}, {before, nearest}}; SDL_BindGPUFragmentSamplers(pass, 0, s, 2); } }
-      const int k = (int)scale; SDL_Rect clip{d.clip.x * k, d.clip.y * k, d.clip.w * k, d.clip.h * k}; SDL_SetGPUScissor(pass, &clip); SDL_DrawGPUPrimitives(pass, d.count, 1, d.first + of * own, 0);
+      if (bound != d.pipeline) { bool first = bound == ~0u; SDL_BindGPUGraphicsPipeline(pass, pipelines[bound = d.pipeline]); if (first) { SDL_GPUTextureSamplerBinding s[] = {{memory, nearest}, {under, nearest}}; SDL_BindGPUFragmentSamplers(pass, 0, s, 2); } }
+      const int c = int(k); SDL_Rect clip{d.clip.x * c, d.clip.y * c, d.clip.w * c, d.clip.h * c}; SDL_SetGPUScissor(pass, &clip); SDL_DrawGPUPrimitives(pass, d.count, 1, d.first + of * own, 0);
     }
     SDL_EndGPURenderPass(pass);
     }
     fresh = false;
   }
   list.clear(); pixels.clear(); uploads.clear(); copies.clear(); batch.clear(); step.clear(); newStep();
+  if (!ok) { std::fill(std::begin(dirty), std::end(dirty), ~u64(0)); fresh = true; sample(0, 0, 1024, 512); whole(Restore, 0, 0, 1024, 512, 0, 0, 0, 0); }   // no memory for it: the next time starts again from the console's own
   return ok;
 }
 
@@ -520,16 +561,23 @@ void Enhanced::prepare(const Gpu::Display& d, bool original) {
 void Enhanced::screen(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* to, bool toScreen, const Gpu::Display& all_, u32 w, u32 h, bool original, Tv tv, bool asLight) {
   Gpu::Display d = all_; if (const float part = wide.middle(); part < 1) { d.width = u32(std::lround(float(all_.width) * part)); d.x += (all_.width - d.width) / 2; }
   const bool visible = d.width && d.height && !d.off; const float shape = wide.shape(), vw = std::min(float(w), float(h) * shape), vh = vw / shape; SDL_GPUViewport view{(float(w) - vw) / 2, (float(h) - vh) / 2, vw, vh, 0, 1}; if (!toScreen) view = {0, 0, float(w), float(h), 0, 1};
-  auto draw = [&](SDL_GPUTexture* target, SDL_GPUGraphicsPipeline* pipeline, const SDL_GPUViewport& v, SDL_GPUTexture* first, SDL_GPUTexture* second, SDL_GPUSampler* sampler, const void* data, u32 size) {
+  auto draw = [&](SDL_GPUTexture* target, SDL_GPUGraphicsPipeline* pipeline, const SDL_GPUViewport& v, SDL_GPUTexture* first, SDL_GPUTexture* second, SDL_GPUSampler* sampler, const void* data, u32 size, u32 bars = 0) {
     SDL_GPUColorTargetInfo color{}; color.texture = target; color.clear_color = {0, 0, 0, 1}; color.load_op = SDL_GPU_LOADOP_CLEAR; color.store_op = SDL_GPU_STOREOP_STORE;
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1, nullptr);
     if (visible) {
       SDL_BindGPUGraphicsPipeline(pass, pipeline); SDL_GPUTextureSamplerBinding t[] = {{first, smooth}, {second, sampler}}; SDL_BindGPUFragmentSamplers(pass, 0, t, second ? 2 : 1);
-      SDL_PushGPUFragmentUniformData(commands, 0, data, size); SDL_SetGPUViewport(pass, &v); SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+      SDL_PushGPUFragmentUniformData(commands, 0, data, size); SDL_SetGPUViewport(pass, &v);
+      if (bars) {
+        const float inset = v.h * float(bars) / float(d.height);
+        const int top = int(std::lround(v.y + inset)), bottom = int(std::lround(v.y + v.h - inset));
+        const SDL_Rect active{0, top, int(w), bottom - top};
+        if (active.h > 0) SDL_SetGPUScissor(pass, &active);
+      }
+      SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     }
     SDL_EndGPURenderPass(pass);
   };
-  SDL_GPUTexture* const picture = looking && looking <= worlds.size() ? worlds[looking - 1].picture : this->picture;
+  SDL_GPUTexture* const picture = looking && looking <= worlds.size() ? worlds[looking - 1].picture : this->picture; const u32 scale = picture == this->picture ? this->scale : lean;
   float kind = d.deep ? 2.f : original ? 1.f : 0.f; SDL_GPUTexture* from = picture; const s32 area[4] = {(s32)d.x, (s32)d.y, (s32)d.width, (s32)d.height};
   if (const Still still = tv == Tv::Off && visible && !original ? kindOf(d) : Still::No; still != Still::No) {
     const s32 gx = d.deep ? (gridX - (s32)d.x) * 2 / 3 : gridX - (s32)d.x; struct { s32 area[4]; float info[4]; s32 grid[4]; } u{{area[0], area[1], area[2], area[3]}, {d.deep ? 2.f : 1.f, 0, 0, 0}, {gx, gridY - (s32)d.y, still == Still::Film, 0}};
@@ -541,7 +589,7 @@ void Enhanced::screen(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* to, bool t
   if (more) {
     const u32 vw_ = std::max(1u, u32(std::lround(view.w))), vh_ = std::max(1u, u32(std::lround(view.h)));
     if (!stage || stageW != vw_ || stageH != vh_) { SDL_GPUTextureCreateInfo i{}; i.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; i.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; i.width = stageW = vw_; i.height = stageH = vh_; i.layer_count_or_depth = i.num_levels = 1; SDL_ReleaseGPUTexture(device, stage); stage = SDL_CreateGPUTexture(device, &i); }
-    if (grow && !small) { SDL_GPUTextureCreateInfo i{}; i.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; i.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; i.width = 1024 * scale; i.height = 512 * scale; i.layer_count_or_depth = i.num_levels = 1; small = SDL_CreateGPUTexture(device, &i); }
+    if (grow && !small) { SDL_GPUTextureCreateInfo i{}; i.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; i.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; i.width = 1024 * this->scale; i.height = 512 * this->scale; i.layer_count_or_depth = i.num_levels = 1; small = SDL_CreateGPUTexture(device, &i); }
   }
   const bool through = more && stage && (!grow || small);
   if (through) { to = stage; view = {0, 0, float(stageW), float(stageH), 0, 1}; }
@@ -552,10 +600,10 @@ void Enhanced::screen(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* to, bool t
       draw(halo[0], blooming, tiny, stage, nullptr, nullptr, keep, sizeof keep); draw(halo[1], blooming, tiny, halo[0], nullptr, nullptr, blur, sizeof blur);
     }
     const float u[4] = {sharpness, spread, !shining ? 0 : asLight ? 1 : white, original ? 1 : asLight ? 3 : headroom};
-    draw(goal, asLight ? finishToLight : toScreen ? finishToWindow : finishToMemory, last, stage, halo[1], smooth, u, sizeof u);
+    draw(goal, asLight ? finishToLight : toScreen ? finishToWindow : finishToMemory, last, stage, halo[1], smooth, u, sizeof u, spread > 0 ? letterbox(gpu, d) : 0);
   };
   if (tv == Tv::Off || !visible) {
-    struct { s32 area[4]; float info[4]; } u{{area[0], area[1], area[2], area[3]}, {kind, float(scale), view.w, view.h}};
+    struct { s32 area[4]; float info[4]; } u{{area[0], area[1], area[2], area[3]}, {kind == 0 && scale != this->scale ? 0.25f : kind, float(scale), view.w, view.h}};
     if (through && grow) {
       const SDL_GPUViewport own{0, 0, float(d.width * scale), float(d.height * scale), 0, 1}; u.info[2] = own.w; u.info[3] = own.h; const float size[4] = {own.w, own.h, 0, 0};
       draw(small, toStage, own, from, memory, nearest, &u, sizeof u); draw(stage, growing, view, small, nullptr, nullptr, size, sizeof size);
@@ -601,6 +649,7 @@ bool Enhanced::capture(Frame& f, const Gpu::Display& area, u32 width, u32 height
   bool ok = run(commands);
   SDL_GPUTextureCreateInfo i{}; i.format = light_ ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM; i.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; i.width = width; i.height = height; i.layer_count_or_depth = i.num_levels = 1;
   auto* to = SDL_CreateGPUTexture(device, &i); SDL_GPUTransferBufferCreateInfo b{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, width * height * each, 0}; auto* back = SDL_CreateGPUTransferBuffer(device, &b);
+  if (!to || !back) { SDL_ReleaseGPUTexture(device, to); SDL_ReleaseGPUTransferBuffer(device, back); SDL_SubmitGPUCommandBuffer(commands); return false; }
   screen(commands, to, false, area, width, height, original, tv, light_ != nullptr);
   auto* pass = SDL_BeginGPUCopyPass(commands); SDL_GPUTextureRegion r{to, 0, 0, 0, 0, 0, width, height, 1}; SDL_GPUTextureTransferInfo d{back, 0, width, height}; SDL_DownloadFromGPUTexture(pass, &r, &d); SDL_EndGPUCopyPass(pass);
   auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands); ok &= fence && SDL_WaitForGPUFences(device, true, &fence, 1); SDL_ReleaseGPUFence(device, fence);

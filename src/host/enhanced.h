@@ -27,7 +27,7 @@ public:
   bool dither = false;                                               // the pattern of dots with which the console hides its few colours
   float sharp = 0, bloom = 0;                                        // from 0 to 1
   bool upscale = true;                                               // a picture drawn smaller than the screen grows along its edges (FSR)
-  bool output(bool adaptive, bool hdr);                              // adaptive: for monitors that follow the pace of the picture; hdr: false when it was asked for and the screen does not have it on
+  bool output(bool hdr);                              // false when it was asked for and the screen does not have it on
   bool edges(bool smooth);                                           // the outlines of polygons are blended with what is behind them; can change at any time
   u32 size() const { return scale; }                                 // may be less than asked for when the card has no room
   bool smoothEdges() const { return samples > 1; }
@@ -67,6 +67,7 @@ private:
   SDL_GPUBuffer* points = nullptr; SDL_GPUTransferBuffer *pointsOut = nullptr, *pixelsOut = nullptr; u32 pointsSize = 0, pointsOutSize = 0, pixelsOutSize = 0;
   std::vector<Point> list; std::vector<u16> pixels; std::vector<Upload> uploads; std::vector<Area> copies; std::vector<Batch> batch; std::vector<Step> step;
   std::vector<World> worlds; std::vector<Point> past; u32 pastFirst = 0; std::vector<u32> chain, heads; u32 looking = 0, last = 0, idle = 0;
+  u32 lean = 0; SDL_GPUTexture* leanBefore = nullptr;                // the size of the pictures in between, and what before is for them when it is another one
   Tiles dirty, sampled{}, painted{};
   Tiles shapes{}, film{}; s32 gridX = 0, gridY = 0; u64 lastDecoded = 0; u32 decodedAt = ~0u - 100;   // tiles with shapes, tiles of a film and where its blocks start
   u32 number = 0x00800000; bool fresh = true, alone = false, letter = false, held = false; enum class Form : u8 { None, Made, Plain } form = Form::None;   // how the first sure 3D shape of the picture was calculated: with room for a wide one, or without
@@ -75,7 +76,7 @@ private:
   Enhanced(Gpu& g, SDL_Window* w, u32 s) : gpu(g), window(w), scale(s) { for (u64& t : dirty) t = ~u64(0); }
   bool start(const std::string& driver, std::string& error);
   bool targets(u32 count);
-  SDL_GPUTexture* surface(SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags, u32 count);
+  SDL_GPUTexture* surface(SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags, u32 count, u32 scale); u32 fitting() const;
   void release(World&);
   void grow();
   SDL_GPUGraphicsPipeline* screenPipeline(SDL_GPUShader* fragment, SDL_GPUTextureFormat);

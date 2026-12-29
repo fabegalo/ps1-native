@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
   // Only the graphics card can follow an adaptive monitor or fill an HDR screen, so it shows the original picture then too.
   const bool adaptive = o.get("vrr") == "on", hdr = o.get("hdr") == "on";
   if (!card && (adaptive || hdr) && !(card = Enhanced::create(m.gpu, window, 0, o.get("driver"), error))) { fprintf(stderr, "%s\n", error.c_str()); error.clear(); }
-  if (card && !card->output(adaptive, hdr) && hdr) fprintf(stderr, "HDR is off on this screen, so the picture is an ordinary one\n");
+  if (card && !card->output(hdr) && hdr) fprintf(stderr, "HDR is off on this screen, so the picture is an ordinary one\n");
   if (!card && !(renderer = SDL_CreateRenderer(window, nullptr))) return fail(SDL_GetError());
   SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100}; SDL_AudioStream* sound = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
   SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);   // a late frame is heard, so busy programs must not delay it
@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
   while (open && (!limit || m.frame < limit)) {
     for (SDL_Event e; SDL_PollEvent(&e);) {
       if (e.type == SDL_EVENT_QUIT) open = false;
-      if (hdr && card && (e.type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED)) card->output(adaptive, hdr);
+      if (hdr && card && (e.type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED)) card->output(hdr);
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) open = false;
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F11 && !e.key.repeat) SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
       if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F8 && !e.key.repeat) original = !original;
@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
     if (renderer) { int w, h; SDL_GetRenderOutputSize(renderer, &w, &h); float s = std::min(float(w) / 4, float(h) / 3); SDL_FRect r{(float(w) - s * 4) / 2, (float(h) - s * 3) / 2, s * 4, s * 3};
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255); SDL_RenderClear(renderer); if (texture) SDL_RenderTexture(renderer, texture, nullptr, &r); SDL_RenderPresent(renderer); }
     const bool kept = card && every && m.frame >= from && m.frame % every == 0 && card->motion.rate; if (kept) screened(m, *card, o.get("images", "frame-"), "-first.ppm", tv);
-    if (tears && card) for (; told < card->motion.tears.size(); told++) if (const u32 n = card->motion.tears[told]) printf("frame %llu torn %u\n", (unsigned long long)m.frame, n);
+    if (tears && card) for (; told < card->motion.tears.size(); told++) if (const u32 n = card->motion.tears[told], b = card->motion.stretches[told]; n || b) printf("frame %llu torn %u stretched %u\n", (unsigned long long)m.frame, n, b);
     if (!paced) { if (card && card->motion.rate > 1 && !original) { card->again(original, tv); if (kept) screened(m, *card, o.get("images", "frame-"), "-second.ppm", tv); } continue; }
     // Twice for each picture of the console: the second one half of its time after the first.
     if (card && card->motion.rate > 1 && !original) {
