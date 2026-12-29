@@ -1,5 +1,9 @@
 # Third-party notices
 
+## RetroAchievements
+
+The optional account panel and game session use [NativeAchievements](https://github.com/fabegalo/native-achievements) (BSD-3-Clause) and [rcheevos](https://github.com/RetroAchievements/rcheevos) (MIT). The revisions are pinned in `deps.lock.json`. Packages include both licenses in `licenses/native_achievements.txt` and `licenses/rcheevos.txt`.
+
 ## ares
 
 Parts of `src/runtime` (`gte.cpp`, `gpu.cpp`, `spu.cpp` and `devices.cpp`) are adapted from [ares](https://github.com/ares-emulator/ares) at commit `99a40a48677075c4b6b120ef69c656fe48fbed98`, directory `ares/ps1`. They were rewritten for this runtime, so report defects here and not to ares.

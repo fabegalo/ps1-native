@@ -51,9 +51,11 @@ def stage(build, out, version):
     for name in ('ps1-session', 'ps1-console'): copy(build/f'{name}{EXE}', out/'bin'/f'{name}{EXE}')
     for f in (build/'fonts').glob('*.otf'): copy(f, out/'fonts'/f.name)
     for name in SCRIPTS: copy(ROOT/f'scripts/{name}.py', out/f'scripts/{name}.py')
-    for name in ('src/runtime/guest.h', 'deps.lock.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/noto-ofl.txt'): copy(ROOT/name, out/name)
+    for name in ('src/runtime/guest.h', 'deps.lock.json', 'README.md', 'docs/assets/ps1-native-banner.png', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/noto-ofl.txt'): copy(ROOT/name, out/name)
     copy(pathlib.Path(cache['SDL3_SOURCE_DIR'])/'LICENSE.txt', out/'licenses/sdl3.txt')
     imgui = cache.get('FETCHCONTENT_SOURCE_DIR_IMGUI') or build/'_deps/imgui-src'; copy(pathlib.Path(imgui)/'LICENSE.txt', out/'licenses/imgui.txt')
+    if cache.get('PS1_ACHIEVEMENTS') == 'ON':
+        for name in ('native_achievements', 'rcheevos'): copy(build/f'licenses/{name}.txt', out/f'licenses/{name}.txt')
     for folder, text in HERE.items(): (out/folder).mkdir(); (out/folder/'README.txt').write_text(text, encoding='utf-8')
     (out/'VERSION').write_text(version + '\n'); python(out)
     if sys.platform != 'darwin': llvm(out); copy(ROOT/'licenses/llvm.txt', out/'licenses/llvm.txt')

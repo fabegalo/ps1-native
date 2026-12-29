@@ -25,7 +25,7 @@ def main():
             with (zipfile.ZipFile(given) if given.suffix == '.zip' else tarfile.open(given)) as a: a.extractall(t)
             folder, = t.iterdir()
         content = [p.name for d in ('bios', 'games') for p in (folder/d).iterdir()]; assert content == ['README.txt']*2, content
-        (t/'test.bin').write_bytes(firmware()); (folder/'.local').mkdir(exist_ok=True); (folder/'.local/launcher.txt').write_bytes(b'language=en\n')
+        (t/'test.bin').write_bytes(firmware()); (folder/'.local').mkdir(exist_ok=True); (folder/'.local/launcher.txt').write_bytes(b'language=en\r\n')
         # Nothing of this computer's tools can be found, only what the system itself has.
         env = {k: v for k, v in os.environ.items() if k in ('SystemRoot', 'TEMP', 'TMP', 'HOME', 'TMPDIR')}
         env.update(PATH=os.environ['SystemRoot'] + r'\System32' if WINDOWS else '/usr/bin:/bin', SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software', SDL_AUDIO_DRIVER='dummy')
@@ -34,6 +34,8 @@ def main():
         def launcher(steps, *more):
             r = subprocess.run([str(folder/f'ps1-native{exe}'), '--try', steps, *more], env=env, capture_output=True, timeout=280)
             print(steps, 'exit', r.returncode, (r.stdout + r.stderr).decode('utf-8', 'replace').strip()); assert r.returncode == 0
+        for name in ('native_achievements', 'rcheevos'): assert (folder/f'licenses/{name}.txt').stat().st_size > 100
+        launcher('Settings,RetroAchievements,Close')
         launcher(f'+{t/"test.bin"},Prepare the console'); prepared, = (folder/'.local/prepared').iterdir(); assert (prepared/'ready').exists()
         launcher('Turn on the console', '--session', '--frames 120'); print('prepared and started from the launcher')
         module, = prepared.glob('module.[ds][lyo]*'); r = subprocess.run([str(folder/f'bin/ps1-console{exe}'), '--bios', str(t/'test.bin'), '--module', str(module), '--frames', '30', '--images', str(t/'picture-')], env=env, capture_output=True, timeout=60)

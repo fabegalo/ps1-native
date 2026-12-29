@@ -2,6 +2,10 @@
 
 The initial Windows host inspection identified Stuart Little 2 (US) and Tetris Plus (US) from original Mode 2 CUE/BIN images. The second disc has 51 audio tracks and a volume descriptor spanning the disc. The inspector bounds file reads to the data track. A PS2 image with BOOT2 was rejected.
 
+## RetroAchievements
+
+On Windows x64 the launcher opens the account panel in both languages and the SDK identified ten original CUE sheets, including multi-disc sets. The package passed an offline launch with a synthetic BIOS. Synthetic memory and server responses verified one casual unlock across main RAM and scratchpad, and stopping and resuming with the lid and disc controls. Signing in to a real account and submitting a live unlock remain untested.
+
 ## 60 and 120 FPS · 2026-12-27
 
 An option of Enhanced for every game alike, off by default. It draws pictures between those of the game. Tried in scripted runs on Windows x64 with an RTX 4070.

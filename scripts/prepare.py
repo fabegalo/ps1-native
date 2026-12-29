@@ -215,11 +215,12 @@ def keep_picture(directory):
     for p in directory.glob('shot-*.ppm'): patiently(p.unlink)
 
 
-def insert(directory, disc):
+def insert(directory, disc, *, originals=False):
     """Describe every disc of the game for the runtime, with the chosen one inside."""
     cues = disc_set(disc); arguments = []
     for n, cue in enumerate(cues, 1):
         suffix = str(n) if n > 1 else ''; write(cue, directory/f'tracks{suffix}.txt'); arguments += [f'--disc{suffix}', str(directory/f'tracks{suffix}.txt')]
+        if originals: arguments += [f'--cue{suffix}', str(cue)]
     return [*arguments, '--tray', str(cues.index(pathlib.Path(disc).resolve())+1)]
 
 

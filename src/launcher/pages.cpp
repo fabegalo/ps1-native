@@ -1,4 +1,7 @@
 #include "pages.h"
+#ifdef PS1_ACHIEVEMENTS
+#include <native_achievements.hpp>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -204,6 +207,88 @@ void Interface::cards(ImRect r) {
   Text(dl, Font::Caption, tr("Os dois cartões valem para o menu original e para todos os jogos.", "Both cards serve the original menu and every game."), ImRect(r.Min.x + s(256), r.Max.y - s(46), r.Max.x, r.Max.y), P.muted);
 }
 
+#ifdef PS1_ACHIEVEMENTS
+namespace {
+constexpr auto ps1 = native_ra::Console::PlayStation;
+void wipe(char* bytes, size_t n) {
+  auto* p = static_cast<volatile char*>(bytes);
+  while (n--) *p++ = 0;
+}
+}
+
+void Interface::achievements(const ImRect& row) {
+  if (button("account", Style::Secondary, row, "RetroAchievements", nullptr, !app.busy)) {
+    accountError = false;
+    accountTask = std::async(std::launch::async, [] { return AccountResult{native_ra::account_name(ps1), true}; });
+    ImGui::OpenPopup("##achievements");
+  }
+  if (accountBusy() && accountTask.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    auto result = accountTask.get();
+    accountError = !result.ok;
+    if (!accountError) account = std::move(result.name);
+  }
+  const bool busy = accountBusy(), loggedIn = !account.empty();
+  ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowSize(ImVec2(s(448), s(loggedIn ? 246 : 382)));
+  if (!ImGui::BeginPopupModal("##achievements", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoSavedSettings)) return;
+  auto* d = ImGui::GetWindowDrawList();
+  auto at = ImGui::GetWindowPos() + ImVec2(s(24), s(20));
+  const float x = at.x, y = at.y, w = s(400);
+  Text(d, Font::Bold, "RetroAchievements", box(x, y, w, s(28)), P.text);
+  Text(d, Font::Caption, tr("PlayStation  ·  Modo casual", "PlayStation  ·  Casual mode"),
+       box(x, y+s(27), w, s(22)), P.accent_text);
+  float end = y + s(166);
+  bool enter = false;
+  if (loggedIn) {
+    Text(d, Font::Body, account, box(x, y+s(65), w, s(28)), P.text);
+  } else {
+    Push(Font::Body);
+    ImGui::BeginDisabled(busy);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(s(10), s(9)));
+    auto field = [&](float dy, const char* label, const char* id, auto& value, ImGuiInputTextFlags flags) {
+      Text(d, Font::Caption, label, box(x, y+s(dy), w, s(22)), P.muted);
+      ImGui::SetCursorScreenPos({x, y+s(dy+24)});
+      ImGui::SetNextItemWidth(w);
+      return ImGui::InputText(id, value, sizeof value, flags);
+    };
+    field(62, tr("Usuário", "Username"), "##raUser", username, 0);
+    enter = field(138, tr("Senha", "Password"), "##raPassword", password,
+                  ImGuiInputTextFlags_Password | ImGuiInputTextFlags_NoUndoRedo | ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::PopStyleVar();
+    ImGui::EndDisabled();
+    Pop();
+    end = y + s(298);
+  }
+  auto message = busy ? tr("Aguarde…", "Please wait…")
+    : accountError ? tr("Confira sua conta e o acesso ao armazenamento seguro.", "Check your account and access to secure storage.")
+    : loggedIn ? tr("Sair desativa as conquistas nos próximos jogos.", "Sign out to turn off achievements for future games.")
+    : tr("Jogos compatíveis usam a internet. Somente o token da sessão fica salvo, nunca a senha.",
+         "Supported games use the internet. Only the session token is saved, never the password.");
+  Wrapped(d, Font::Caption, message, box(x, end-s(64), w, s(56)), accountError ? P.warn : P.muted);
+  const bool ready = !busy && (loggedIn || (*username && *password));
+  if (button("close", Style::Ghost, box(x, end, s(190), s(42)), tr("Fechar", "Close"), nullptr, !busy) ||
+      (!busy && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+    wipe(password, sizeof password);
+    ImGui::CloseCurrentPopup();
+  } else if (button("authenticate", Style::Primary, box(x+s(206), end, s(194), s(42)),
+                    loggedIn ? tr("Sair da conta", "Sign out") : tr("Entrar", "Sign in"), nullptr, ready) || (enter && ready)) {
+    accountError = false;
+    if (loggedIn) {
+      accountTask = std::async(std::launch::async, [] { return AccountResult{{}, native_ra::sign_out(ps1)}; });
+    } else {
+      accountTask = std::async(std::launch::async, [user = std::string(username), secret = std::string(password)]() mutable {
+        const bool ok = native_ra::sign_in(ps1, user, secret);
+        wipe(secret.data(), secret.size());
+        return AccountResult{ok ? native_ra::account_name(ps1) : std::string{}, ok};
+      });
+      wipe(password, sizeof password);
+    }
+  }
+  ImGui::EndPopup();
+}
+#endif
+
 void Interface::settings(ImRect r) {
   const float gap = s(16), w = (r.GetWidth() - gap) / 2; const ImRect a = box(r.Min.x, r.Min.y, w, s(594)), b = box(a.Max.x + gap, r.Min.y, w, s(594)); card(dl, a); float x = a.Min.x + s(20), y = a.Min.y + s(16), iw = w - s(40);
   const float half = (iw - s(12)) / 2, left = x, all = iw; static bool pictures = false;
@@ -222,6 +307,9 @@ void Interface::settings(ImRect r) {
     second(); choice("##cpu", tr("Processador", "Processor"), app.cpu, {100, 150, 200, 300}, [&](int n) { return n == 100 ? std::string("CPU original") : "CPU " + std::to_string(n) + "%"; }); whole(); y += s(80);
     Wrapped(dl, Font::Caption, app.cd > 1 || app.cpu > 100 ? tr("CD rápido encurta os carregamentos. CPU rápida evita lentidão. Um jogo pode estranhar; volte ao original se algo falhar.", "A fast disc shortens loading. A fast processor avoids slowdown. A game may misbehave; go back to original if something fails.") : tr("No original, o tempo de tudo é o do console.", "With original, everything takes the time it took on the console."), box(x, y, iw, s(48)), P.muted); y += s(52);
     option("full", tr("Abrir os jogos em tela cheia", "Open games in full screen"), app.fullscreen); option("vrr", tr("Tela com taxa variável (VRR)", "Variable refresh rate screen (VRR)"), app.vrr);
+#ifdef PS1_ACHIEVEMENTS
+    achievements(box(x, y + s(12), iw, s(40)));
+#endif
   } else {
     choice("##picture", tr("Imagem", "Picture"), app.scale, {0, 2, 4, 8, 16}, [&](int n) { return n ? "Enhanced  ·  " + std::to_string(n) + tr("× a resolução original", "× the original resolution") : std::string(tr("Fidelity  ·  a imagem original do console", "Fidelity  ·  the console's original picture")); }); y += s(76);
     Wrapped(dl, Font::Caption, app.scale && app.fps ? tr("Os quadros a mais são desenhados entre os do jogo. A imagem chega um pouco depois.", "The extra pictures are drawn between those of the game. What you see comes a little later.") : app.scale && app.wide ? tr("As cenas 3D mostram mais dos dois lados. Um jogo pode deixar de desenhar algo nas bordas.", "3D scenes show more to both sides. A game may leave something out near the edges.") : app.scale ? tr("Formas firmes e imagem limpa, com a placa de vídeo. O jogo não muda.", "Steady shapes and a clean picture, on the graphics card. The game stays the same.") : tr("O Enhanced melhora só a imagem, usando a placa de vídeo. O jogo e a velocidade são os mesmos.", "Enhanced improves only the picture, using the graphics card. The game and its speed stay the same."), box(x, y, iw, s(44)), P.muted); y += s(48);
@@ -276,7 +364,7 @@ float Interface::banner(const ImRect& r) {
 void Interface::draw() {
   placed.clear(); auto* view = ImGui::GetMainViewport(); const ImVec2 size = view->Size; ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(size); ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   ImGui::Begin("launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse); ImGui::PopStyleVar(); dl = ImGui::GetWindowDrawList();
-  if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) { app.page = Page::Library; find = true; }
+  if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) { app.page = Page::Library; find = true; }
   const float side = s(240), pad = s(28); dl->AddRectFilled(ImVec2(0, 0), ImVec2(side, size.y), P.sidebar); dl->AddLine(ImVec2(side, 0), ImVec2(side, size.y), P.border);
   const ImVec2 mark(s(41), s(47));
   drawConsole(dl, mark, s(40));

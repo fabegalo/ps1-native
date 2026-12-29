@@ -15,6 +15,14 @@
       "sha256": "66cef051e42dd9b131130495079886549a51c6c03766636a7ec3d505c04ff153"
     }
   },
+  "native_achievements": {
+    "url": "https://github.com/fabegalo/native-achievements.git",
+    "commit": "42862c413ccb1176c8495c46a29fd45ae7f65c5a"
+  },
+  "rcheevos": {
+    "url": "https://github.com/RetroAchievements/rcheevos.git",
+    "commit": "1433173220a7eaede6a9ed7a18e94117be1821e0"
+  },
   "sdl3": {
     "commit": "4efb4a0d95e8187a77f2574d197e6843e483c5bf",
     "license": "Zlib",

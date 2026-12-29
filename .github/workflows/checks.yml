@@ -34,7 +34,7 @@ jobs:
         # Window and sound for SDL, and a software Vulkan driver for the test of the enhanced picture.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxfixes-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install -y --no-install-recommends pkg-config libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxfixes-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libsecret-1-dev libcurl4-openssl-dev libglib2.0-dev libvulkan1 mesa-vulkan-drivers
       - if: runner.os == 'Windows'
         uses: actions/cache@v4
         with:
@@ -61,4 +61,4 @@ jobs:
           SDL_RENDER_DRIVER: software
         run: |
           mkdir -p .local && echo language=en > .local/launcher.txt
-          build/ps1-launcher --root "$PWD" --try "@1,Library,Memory cards,Settings,@1"
+          build/ps1-launcher --root "$PWD" --try "@1,Library,Memory cards,Settings,RetroAchievements,Close,@1"

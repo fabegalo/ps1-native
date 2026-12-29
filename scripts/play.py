@@ -31,7 +31,7 @@ def main():
     if o.prepare: return 0
     work.tell('play')
     snapshot = (disc or out)/'missing.ram'
-    result = subprocess.run([str(session), '--bios', str(o.firmware), *modules(out, disc), *(insert(disc, o.disc) if disc else []), '--snapshot', str(snapshot),
+    result = subprocess.run([str(session), '--bios', str(o.firmware), *modules(out, disc), *(insert(disc, o.disc, originals=True) if disc else []), '--snapshot', str(snapshot),
                              '--card1', str(cards/'card1.mcd'), '--card2', str(cards/'card2.mcd'), *o.session], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
     print(result.stdout, end='')
     if result.returncode == 3:

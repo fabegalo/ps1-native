@@ -12,6 +12,9 @@
 #include "enhanced.h"
 #include "pads.h"
 #include "session.h"
+#ifdef PS1_ACHIEVEMENTS
+#include "achievements.h"
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <algorithm>
@@ -92,6 +95,9 @@ int main(int argc, char** argv) {
   SDL_Texture* texture = nullptr; Pads pads; Frame f; u32 tw = 0, th = 0; bool open = true; int code = 0;
   double slack = 0; u64 shownAt = 0; std::vector<double> arrival, halves;
   std::vector<double> work, interval; const u64 hz = SDL_GetPerformanceFrequency(); u64 next = SDL_GetPerformanceCounter(), last = next;
+#ifdef PS1_ACHIEVEMENTS
+  Achievements<> achievements;
+#endif
   while (open && (!limit || m.frame < limit)) {
     for (SDL_Event e; SDL_PollEvent(&e);) {
       if (e.type == SDL_EVENT_QUIT) open = false;
@@ -132,6 +138,9 @@ int main(int argc, char** argv) {
     }
     if (paced && rumble) pads.shake(m.serial);
     if (m.serial.pads[0].analog != light) { light = !light; title(); }
+#ifdef PS1_ACHIEVEMENTS
+    achievements.frame(m, content, o);  // one vertical blank, before lid changes or interpolated pictures
+#endif
     content.frame(m); m.audio.clear();
     if (!card) m.gpu.scanout(f);
     if (renderer && f.width && f.height) {

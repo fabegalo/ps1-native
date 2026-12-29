@@ -1,8 +1,10 @@
 # ps1-native
 
+![ps1-native](docs/assets/ps1-native-banner.png)
+
 A PlayStation project for native, offline recompilation. **The original console menu runs, and four games start from it: Crash Bandicoot, Tetris Plus, Stuart Little 2 and Driver 2.** Only their first parts have been tried, as [the status page](STATUS.md) lists. They have been played on Windows x64. On Linux x64 only the start of Crash Bandicoot has been tried, from the launcher. The console core also builds and passes its tests on Linux ARM64 and macOS.
 
-You provide your own console firmware and games. Nothing from them is included or uploaded.
+You provide your own console firmware and games. They stay on your computer.
 
 ## Install
 
@@ -18,7 +20,9 @@ Download the file for your system from [Releases](https://github.com/fabegalo/ps
 2. Choose **Add BIOS** and pick the original firmware of your console, a 512 KiB file. Then **Prepare the console**, which takes about a minute, once.
 3. Choose **Add game** and pick its CUE sheet, or drop the folder of the game on the window. **Prepare** it once, which takes one to two minutes, then **Play**.
 
-Nothing else has to be installed on Windows and Linux, and no internet is used: the package brings its own Python and compiler. The launcher speaks Portuguese and English, and also shows the saves on the memory cards. Your files stay where they are.
+The Windows and Linux packages include Python and the compiler, so you can prepare and play games offline. The launcher speaks Portuguese and English, and also shows the saves on the memory cards. Your files stay where they are.
+
+For optional casual achievements, open **Settings → RetroAchievements** and sign in. Supported games use the internet to send a disc identifier and report progress. The system stores the session token securely. Sign out here to disable achievements.
 
 - **Windows:** the programs are not signed. SmartScreen may ask before the first start. Windows 11 computers with Smart App Control turned on block them, with no way to allow a single program.
 - **macOS:** the programs are not notarized. Follow macOS security prompts for software you trust. If Apple's Command Line Tools are missing, the launcher requests them during the first preparation. Confirm the installation in macOS. The launcher checks the tools and resumes automatically.
@@ -28,10 +32,10 @@ Nothing else has to be installed on Windows and Linux, and no internet is used: 
 
 You need Python 3.12 or later, CMake 3.25, Ninja and LLVM 23.1.7. `python scripts/toolchain.py` downloads that LLVM into `.local/toolchains/llvm-23.1.7/bin` on Windows (900 MB, and you also need the Visual Studio C++ build tools) and on Linux (1.9 GB). Set `PS1_NATIVE_CLANG` to its `clang++`. On macOS, Apple's own compiler does.
 
-On Ubuntu or Debian, the window and the sound need these packages:
+On Ubuntu or Debian, install the build dependencies for video, audio and achievements. Use `-DPS1_ACHIEVEMENTS=OFF` for a build without the account panel and client.
 
 ```
-sudo apt install pkg-config libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxfixes-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+sudo apt install pkg-config libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxfixes-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libsecret-1-dev libcurl4-openssl-dev libglib2.0-dev
 ```
 
 ```

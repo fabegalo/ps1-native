@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
     face.choose = [&] { static const SDL_DialogFileFilter kinds[] = {{"CUE, BIN, ROM", "cue;bin;rom"}, {"*", "*"}}; SDL_ShowOpenFileDialog(picked, nullptr, window, kinds, 2, nullptr, false); };
     app.open(wake); bool open = true, pad = true, session = false; int settle = 3; size_t step = 0; int wait = 0, press = 0; Uint64 since = SDL_GetTicks(), limit = SDL_GetTicks() + 300000;
     while (open) {
-      SDL_Event e; const bool working = app.busy && !app.session();
+      SDL_Event e; const bool working = (app.busy && !app.session()) || face.accountBusy();
       for (bool more = settle || review ? SDL_PollEvent(&e) : working ? SDL_WaitEventTimeout(&e, 33) : SDL_WaitEvent(&e); more; more = SDL_PollEvent(&e)) {
         settle = 3; if (e.type == wake) continue;
         if (e.type == chosen) { app.add((char*)e.user.data1); SDL_free(e.user.data1); continue; }
