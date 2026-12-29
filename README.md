@@ -6,6 +6,12 @@ A PlayStation project for native, offline recompilation. **The original console 
 
 You provide your own console firmware and games. They stay on your computer.
 
+<p align="center">
+  <img src="docs/assets/driver-2.png" width="800" alt="Four moments from the opening drive through Chicago in Driver 2" />
+  <br />
+  <sub>Driver 2 in Enhanced mode with 16:9 widescreen.</sub>
+</p>
+
 ## Install
 
 Download the file for your system from [Releases](https://github.com/fabegalo/ps1-native/releases) and extract all of it to a folder of your own.
