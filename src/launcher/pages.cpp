@@ -89,7 +89,7 @@ void Interface::picture(const Game& g, const ImRect& r, float radius, ImDrawList
   if (found != pictures.end() && found->second.texture) {
     const float want = r.GetWidth() / r.GetHeight(), have = 4.f / 3; ImVec2 a(0, 0), b(1, 1);       // the console's pixels are not square: every picture fills a 4:3 screen
     if (want < have) { a.x = (1 - want / have) / 2; b.x = 1 - a.x; } else { a.y = (1 - have / want) / 2; b.y = 1 - a.y; }
-    const auto flags = d->Flags; d->Flags &= ~ImDrawListFlags_AntiAliasedFill;                      // the soft edge would show the white of the tint; the outline smooths it instead
+    const auto flags = d->Flags; d->Flags &= ~ImDrawFlags_AAFill;                      // the soft edge would show the white of the tint; the outline smooths it instead
     d->AddImageRounded((ImTextureID)(intptr_t)found->second.texture, r.Min, r.Max, a, b, IM_COL32_WHITE, radius); d->Flags = flags; Round(d, r, radius, 0, P.border, 1.5f); return;
   }
   const int first = d->VtxBuffer.Size; Round(d, r, radius, P.surface); ImGui::ShadeVertsLinearColorGradientKeepAlpha(d, first, d->VtxBuffer.Size, r.Min, r.Max, Mix(P.surface, P.accent_text, 34), Mix(P.sidebar, P.accent_text, 10));

@@ -16,28 +16,28 @@ struct Pen {
   // stems, dots and outlines disagree inside the same small icon.
   void Line(float x0, float y0, float x1, float y1) const {
     const ImVec2 points[] = {P(x0, y0), P(x1, y1)};
-    dl->AddPolyline(points, 2, color, 0, t);
+    dl->AddPolyline(points, 2, color, t);
     dl->AddCircleFilled(points[0], t / 2, color, 16);
     dl->AddCircleFilled(points[1], t / 2, color, 16);
   }
   void Poly(std::initializer_list<ImVec2> unit, bool closed = false) const {
     ImVec2 points[16]; int n = 0;
     for (auto u : unit) points[n++] = P(u.x, u.y);
-    dl->AddPolyline(points, n, color, closed ? ImDrawFlags_Closed : 0, t);
+    dl->AddPolyline(points, n, color, t, closed ? ImDrawFlags_Closed : 0);
     if (!closed && n > 0) {
       dl->AddCircleFilled(points[0], t / 2, color, 16);
       dl->AddCircleFilled(points[n - 1], t / 2, color, 16);
     }
   }
   void Rect(float x0, float y0, float x1, float y1, float r = 0.0f) const {
-    dl->PathRect(P(x0, y0), P(x1, y1), r * h); dl->PathStroke(color, ImDrawFlags_Closed, t);
+    dl->PathRect(P(x0, y0), P(x1, y1), r * h); dl->PathStroke(color, t, ImDrawFlags_Closed);
   }
   void Ring(float x, float y, float r) const {
-    dl->PathArcTo(P(x, y), r * h, 0, 2 * IM_PI * 31 / 32, 31); dl->PathStroke(color, ImDrawFlags_Closed, t);
+    dl->PathArcTo(P(x, y), r * h, 0, 2 * IM_PI * 31 / 32, 31); dl->PathStroke(color, t, ImDrawFlags_Closed);
   }
   void Dot(float x, float y, float r) const { dl->AddCircleFilled(P(x, y), std::max(0.75f / density, r * h), color, 16); }
   void Arc(float x, float y, float r, float a0, float a1) const {
-    dl->PathArcTo(P(x, y), r * h, a0, a1, 24); dl->PathStroke(color, 0, t);
+    dl->PathArcTo(P(x, y), r * h, a0, a1, 24); dl->PathStroke(color, t);
   }
 };
 }  // namespace
@@ -68,7 +68,7 @@ void Icon(ImDrawList* dl, const char* name, const ImRect& r, Color color, float 
       const float a = i * pi / 16, radius = (i % 4 == 0 || i % 4 == 3) ? 0.82f : 0.65f;
       outline[i] = p.P(std::cos(a) * radius, std::sin(a) * radius);
     }
-    dl->AddPolyline(outline, 32, color, ImDrawFlags_Closed, p.t);
+    dl->AddPolyline(outline, 32, color, p.t, ImDrawFlags_Closed);
     p.Ring(0, 0, 0.26f);
   } else if (is("play")) {
     p.dl->AddTriangleFilled(p.P(-0.5f, -0.78f), p.P(0.75f, 0), p.P(-0.5f, 0.78f), color);
@@ -106,7 +106,7 @@ void Icon(ImDrawList* dl, const char* name, const ImRect& r, Color color, float 
     dl->PathArcTo(p.P(0.22f, -0.22f), 0.6f * h, pi * 7 / 12, 0, 14);
     dl->PathLineTo(p.P(0.42f, -0.05f));
     dl->PathLineTo(p.P(0.05f, -0.42f));
-    dl->PathStroke(color, ImDrawFlags_Closed, p.t);
+    dl->PathStroke(color, p.t, ImDrawFlags_Closed);
   } else if (is("disc")) {
     p.Ring(0, 0, 0.85f); p.Ring(0, 0, 0.22f); p.Arc(0, 0, 0.55f, -pi * 0.9f, -pi * 0.55f);
   } else if (is("remove")) {

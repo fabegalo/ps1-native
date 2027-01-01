@@ -37,7 +37,7 @@ ImFont* FontOf(Font font) {
   }
   // Direct AddText/CalcTextSizeA bypass PushFont, which normally propagates
   // framebuffer density. Without this, headings can reuse a 1x bitmap on Retina.
-  result->CurrentRasterizerDensity = ImGui::GetFontRasterizerDensity();
+  result->CurrentRasterizerDensity = ImGui::GetPixelDensity();
   return result;
 }
 }  // namespace
@@ -120,7 +120,7 @@ void Round(ImDrawList* dl, const ImRect& r, float radius, Color fill, Color bord
   const ImVec2 inset(bw / 2, bw / 2);
   // AddRect adds another half-pixel offset. Applying both offsets blurs every
   // straight card/control edge, especially the two-pixel selection outline.
-  if (!dashed) { dl->PathRect(box.Min + inset, box.Max - inset, radius); dl->PathStroke(border, ImDrawFlags_Closed, bw); return; }
+  if (!dashed) { dl->PathRect(box.Min + inset, box.Max - inset, radius); dl->PathStroke(border, bw, ImDrawFlags_Closed); return; }
   // Dashed outline: the same rounded path, stroked in segments.
   dl->PathRect(box.Min + inset, box.Max - inset, radius);
   ImVector<ImVec2> points; points.swap(dl->_Path);
@@ -134,7 +134,7 @@ void Round(ImDrawList* dl, const ImRect& r, float radius, Color fill, Color bord
     float t = 0;
     while (t < length) {
       const float span = std::min((on ? dash : gap) - carry, length - t);
-      if (on) { const ImVec2 segment[] = {a + dir * t, a + dir * (t + span)}; dl->AddPolyline(segment, 2, border, 0, bw); }
+      if (on) { const ImVec2 segment[] = {a + dir * t, a + dir * (t + span)}; dl->AddPolyline(segment, 2, border, bw); }
       t += span; carry += span;
       if (carry >= (on ? dash : gap) - 0.01f) { carry = 0; on = !on; }
     }

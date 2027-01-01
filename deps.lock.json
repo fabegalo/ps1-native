@@ -30,8 +30,8 @@
     "sha256": "712c9ca459f1becf42fd141c5544f0ddb88050187430716049ea0c5d2cfb375e"
   },
   "imgui": {
-    "version": "1.92.5",
-    "commit": "6d910d5487d11ca567b61c7824b0c78c569d62f0",
+    "version": "1.93.1",
+    "commit": "1ddd7ee13d12cf2663ca175141e38398fab39711",
     "license": "MIT",
     "url": "https://github.com/ocornut/imgui.git"
   },
