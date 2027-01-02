@@ -47,9 +47,9 @@ jobs:
           bin="$(python -c "import json,pathlib;v=json.load(open('deps.lock.json'))['llvm']['version'];print(pathlib.Path('.local/toolchains',f'llvm-{v}','bin').resolve())")"
           echo "$bin" >> "$GITHUB_PATH"
           echo "PS1_NATIVE_CLANG=$bin\\clang++.exe" >> "$GITHUB_ENV"
-      - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
-      - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure
+      - run: python scripts/bootstrap_cmake.py cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
+      - run: python scripts/bootstrap_cmake.py cmake --build build
+      - run: python scripts/bootstrap_cmake.py ctest --test-dir build --output-on-failure
       # These systems have a graphics driver, so here the test may not be skipped.
       - if: runner.os != 'Windows'
         run: build/test-enhanced && build/test-enhanced "" 60 3

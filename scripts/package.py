@@ -45,8 +45,17 @@ def llvm(out):
         for h in headers.glob(pattern): copy(h, tools/'lib/clang'/version.split('.')[0]/'include'/h.name)
 
 
-def stage(build, out, version):
+def build_cache(build):
     cache = dict(re.findall(r'^(\w+):\w+=(.*)$', (build/'CMakeCache.txt').read_text(errors='replace'), re.M))
+    version = '.'.join(cache.get(f'CMAKE_CACHE_{part}_VERSION', '') for part in ('MAJOR', 'MINOR', 'PATCH'))
+    pinned = json.loads((ROOT/'deps.lock.json').read_bytes())['cmake']['version']
+    if version != pinned:
+        raise ValueError(f'Expected CMake {pinned}, found {version}. Rebuild with scripts/bootstrap_cmake.py.')
+    return cache
+
+
+def stage(build, out, version):
+    cache = build_cache(build)
     copy(build/f'ps1-launcher{EXE}', out/f'ps1-native{EXE}')
     for name in ('ps1-session', 'ps1-console'): copy(build/f'{name}{EXE}', out/'bin'/f'{name}{EXE}')
     for f in (build/'fonts').glob('*.otf'): copy(f, out/'fonts'/f.name)

@@ -47,9 +47,9 @@ jobs:
           v = json.load(open('deps.lock.json'))['llvm']['version']; exe = '.exe' if sys.platform == 'win32' else ''
           print('PS1_NATIVE_CLANG=' + pathlib.Path(f'.local/toolchains/llvm-{v}/bin/clang++{exe}').resolve().as_posix())
           END
-      - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER="${PS1_NATIVE_CLANG:-clang++}"
-      - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure
+      - run: python scripts/bootstrap_cmake.py cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER="${PS1_NATIVE_CLANG:-clang++}"
+      - run: python scripts/bootstrap_cmake.py cmake --build build
+      - run: python scripts/bootstrap_cmake.py ctest --test-dir build --output-on-failure
       - run: python scripts/package.py "$VERSION"
       - if: runner.os == 'macOS'
         run: env -u PS1_NATIVE_CLANG python tests/package_check.py build/package/*.tar.gz

@@ -1,9 +1,33 @@
 import hashlib, io, pathlib, sys, tarfile, tempfile, unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/'scripts'))
 from toolchain import unpack
+import bootstrap_cmake as cmake
 
 
 class Toolchain(unittest.TestCase):
+    def test_cmake_rejects_bad_archive_offline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = pathlib.Path(folder)
+            archive = cache/f'cmake-{cmake.VERSION}-{cmake.host_asset()}'
+            archive.write_bytes(b'corrupt download')
+            with self.assertRaisesRegex(RuntimeError, 'SHA-256 mismatch'):
+                cmake.ensure_cmake(cache)
+            self.assertEqual(list(cache.iterdir()), [archive])
+
+    def test_package_requires_pinned_build(self):
+        from package import build_cache
+        with tempfile.TemporaryDirectory() as folder:
+            build = pathlib.Path(folder)
+            cache = build/'CMakeCache.txt'
+            for version in ('3.31.12', cmake.VERSION):
+                cache.write_text(''.join(f'CMAKE_CACHE_{part}_VERSION:INTERNAL={value}\n'
+                                         for part, value in zip(('MAJOR', 'MINOR', 'PATCH'), version.split('.'))))
+                if version == cmake.VERSION:
+                    self.assertEqual(build_cache(build)['CMAKE_CACHE_MAJOR_VERSION'], version.split('.')[0])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'Expected CMake'):
+                        build_cache(build)
+
     def test_verified_selection(self):
         with tempfile.TemporaryDirectory() as t:
             t = pathlib.Path(t); archive = t/'a.tar.xz'

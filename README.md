@@ -36,7 +36,7 @@ For optional casual achievements, open **Settings → RetroAchievements** and si
 
 ## Build from source
 
-You need Python 3.12 or later, CMake 3.25, Ninja and LLVM 23.1.7. `python scripts/toolchain.py` downloads that LLVM into `.local/toolchains/llvm-23.1.7/bin` on Windows (900 MB, and you also need the Visual Studio C++ build tools) and on Linux (1.9 GB). Set `PS1_NATIVE_CLANG` to its `clang++`. On macOS, Apple's own compiler does.
+You need Python 3.12 or later, Ninja and LLVM 23.1.7. The build commands below download Kitware CMake 4.5.2, verify its SHA-256 against `deps.lock.json` and keep CMake and CTest in `.local/toolchains/`. For offline builds, place the official CMake archive there before configuring. The installed console uses Clang directly for game preparation. `python scripts/toolchain.py` downloads that LLVM into `.local/toolchains/llvm-23.1.7/bin` on Windows (900 MB, and you also need the Visual Studio C++ build tools) and on Linux (1.9 GB). Set `PS1_NATIVE_CLANG` to its `clang++`. On macOS, Apple's own compiler does.
 
 On Ubuntu or Debian, install the build dependencies for video, audio and achievements. Use `-DPS1_ACHIEVEMENTS=OFF` for a build without the account panel and client.
 
@@ -45,8 +45,8 @@ sudo apt install pkg-config libx11-dev libxext-dev libxcursor-dev libxi-dev libx
 ```
 
 ```
-cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
-cmake --build build
+python scripts/bootstrap_cmake.py cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
+python scripts/bootstrap_cmake.py cmake --build build
 ```
 
 Then open `build/ps1-launcher`. It lists the firmware in **bios/** and the games in **games/**, and anything you add. It looks for Python on `PATH`, or uses the one in `PS1_NATIVE_PYTHON`.
@@ -135,7 +135,7 @@ A faster drive or processor changes when things happen, so a game may misbehave 
 
 ```
 python -B -m unittest discover -s tests
-ctest --test-dir build
+python scripts/bootstrap_cmake.py ctest --test-dir build
 python tests/fuzz_blocks.py 1 500
 ```
 

@@ -34,6 +34,12 @@ add_executable(ps1-console src/host/console.cpp)
 target_link_libraries(ps1-console PRIVATE ps1-runtime)
 
 if(PS1_SESSION)
+  option(PS1_ACHIEVEMENTS "Include optional RetroAchievements sign-in" ON)
+  if(APPLE AND PS1_ACHIEVEMENTS)
+    # NativeAchievements compiles apple.mm. Enable it before creating its consumers
+    # in the common directory, outside the dependency function (CMP0220).
+    enable_language(OBJCXX)
+  endif()
   file(READ deps.lock.json lock)
   string(JSON sdl_url GET ${lock} sdl3 url)
   string(JSON sdl_sha GET ${lock} sdl3 sha256)
@@ -82,9 +88,6 @@ if(PS1_SESSION)
   add_executable(ps1-launcher WIN32 src/launcher/main.cpp src/launcher/app.cpp src/launcher/pages.cpp src/launcher/theme.cpp src/launcher/icons.cpp)
   target_link_libraries(ps1-launcher PRIVATE imgui)
   target_compile_options(ps1-launcher PRIVATE -Wall -Wextra -Wno-parentheses)
-  # Achievements run only in the interactive host. A console or a game can
-  # still be prepared offline without an account or any network access.
-  option(PS1_ACHIEVEMENTS "Include optional RetroAchievements sign-in" ON)
   if(PS1_ACHIEVEMENTS)
     function(ps1_achievements)
       set(BUILD_TESTING OFF)
