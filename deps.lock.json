@@ -28,7 +28,7 @@
   },
   "native_achievements": {
     "url": "https://github.com/fabegalo/native-achievements.git",
-    "commit": "42862c413ccb1176c8495c46a29fd45ae7f65c5a"
+    "commit": "d714fc57d15a74300e5ef7c6474616b83717a8bb"
   },
   "rcheevos": {
     "url": "https://github.com/RetroAchievements/rcheevos.git",
